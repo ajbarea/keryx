@@ -232,3 +232,33 @@ def test_reserved_voices_env_override(monkeypatch):
 def test_reserved_voices_of_the_wrong_type_falls_back(tmp_path, monkeypatch, bad):
     _write(tmp_path, monkeypatch, {"reserved_voices": bad})
     assert Config.load(env=False).reserved_voices == []
+
+
+def test_volume_defaults_to_100_and_loads_from_file(tmp_path, monkeypatch):
+    assert Config().volume == 100
+    assert Config.load().volume == 100
+    _write(tmp_path, monkeypatch, {"volume": 50})
+    assert Config.load(env=False).volume == 50
+    _write(tmp_path, monkeypatch, {"volume": 0})
+    assert Config.load(env=False).volume == 0
+
+
+def test_volume_env_override(monkeypatch):
+    monkeypatch.setenv("KERYX_VOLUME", "40")
+    assert Config.load().volume == 40
+
+
+@pytest.mark.parametrize("bad", [-1, 101, 50.5, True, False, "50", None])
+def test_volume_invalid_in_file_falls_back_and_logs(tmp_path, monkeypatch, caplog, bad):
+    _write(tmp_path, monkeypatch, {"volume": bad})
+    with caplog.at_level("WARNING", logger="keryx"):
+        assert Config.load(env=False).volume == 100
+    assert "volume" in caplog.text
+
+
+@pytest.mark.parametrize("bad", ["-1", "101", "loud", "50.5"])
+def test_volume_invalid_in_env_falls_back_and_logs(monkeypatch, caplog, bad):
+    monkeypatch.setenv("KERYX_VOLUME", bad)
+    with caplog.at_level("WARNING", logger="keryx"):
+        assert Config.load().volume == 100
+    assert "volume" in caplog.text.lower()

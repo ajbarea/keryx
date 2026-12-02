@@ -74,6 +74,8 @@ class Config:
     speed: float = 1.0
     # Every sentence is brought to this integrated loudness (LUFS) before it plays.
     loudness: float = -16.0
+    # User volume (0-100), applied on a -40 dB to 0 dB curve after loudness normalization; 0 mutes.
+    volume: int = 100
     model: str = "gemma3:4b"
     ollama_host: str = "http://localhost:11434"
     # How long Ollama keeps the summarizer loaded after its last use; "0" unloads after every reply.
@@ -154,6 +156,13 @@ class Config:
                 defaults.keep_alive,
             )
             cfg.keep_alive = defaults.keep_alive
+        if not (0 <= cfg.volume <= 100):
+            log.warning(
+                "volume %r is outside 0 to 100; using %s",
+                cfg.volume,
+                defaults.volume,
+            )
+            cfg.volume = defaults.volume
         return cfg
 
     def save(self) -> None:

@@ -21,6 +21,7 @@ LOOKAHEAD_SECONDS = 0.005
 # A clip this far below the target is mostly noise or a breath; lifting it all the way would
 # make that the loudest thing on the machine.
 MAX_GAIN_DB = 30.0
+MIN_VOLUME_DB = -40.0
 
 
 @functools.cache
@@ -62,13 +63,40 @@ def limit(samples: np.ndarray, rate: int, ceiling_dbfs: float = CEILING_DBFS) ->
     return np.clip(samples * np.minimum(gain, need), -ceiling, ceiling).astype(samples.dtype)
 
 
-def normalize(samples: np.ndarray, rate: int, target_lufs: float = TARGET_LUFS) -> np.ndarray:
-    """`samples` at `target_lufs` (at most `MAX_GAIN_DB` of lift), peaks limited; silence and
-    empty clips come back as given."""
+def volume_gain(volume: float) -> float:
+    """Linear gain for a 0-100 volume on a -40 dB to 0 dB curve; 0 mutes, 100 is unity."""
+    if not math.isfinite(volume) or volume >= 100:
+        return 1.0
+    if volume <= 0:
+        return 0.0
+    return 10 ** (MIN_VOLUME_DB * (1.0 - volume / 100.0) / 20.0)
+
+
+def apply_volume(samples: np.ndarray, volume: float) -> np.ndarray:
+    """Scale `samples` by `volume_gain(volume)`, leaving empty clips and 100 unchanged."""
+    if samples.size == 0:
+        return samples
+    gain = volume_gain(volume)
+    if gain == 1.0:
+        return samples
+    if gain == 0.0:
+        return np.zeros_like(samples)
+    return (samples * gain).astype(samples.dtype)
+
+
+def normalize(
+    samples: np.ndarray,
+    rate: int,
+    target_lufs: float = TARGET_LUFS,
+    volume: float = 100,
+) -> np.ndarray:
+    """`samples` at `target_lufs` (at most `MAX_GAIN_DB` of lift), peaks limited, then scaled by
+    `volume` (0-100); silence and empty clips come back as given."""
     if samples.size == 0:
         return samples
     measured = loudness(samples, rate)
     if not math.isfinite(measured):
         return samples
     gain = 10 ** (min(target_lufs - measured, MAX_GAIN_DB) / 20)
-    return limit((samples * gain).astype(samples.dtype), rate)
+    limited = limit((samples * gain).astype(samples.dtype), rate)
+    return apply_volume(limited, volume)

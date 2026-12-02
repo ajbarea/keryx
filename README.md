@@ -111,6 +111,7 @@ the next reply plays once a device is back.
 | `reserved_voices` | `[]` | Voices handed to a session only when it asks with `KERYX_VOICE`: never from the rotation, a repo's home voice, or to a line with no terminal. A blend that includes one counts as reserved, a session already holding one gives it up, and `keryx voice` refuses one. Names as `keryx voice` takes them (`michael` or `am_michael`). For an orchestrator's voice, so no worker sounds like it. Set it with `keryx reserve` |
 | `speed` | `1.0` | Speaking rate |
 | `loudness` | `-16.0` | Loudness (LUFS) every sentence is brought to before it plays |
+| `volume` | `100` | Speech volume (`0` to `100`, applied on a -40 dB to 0 dB curve after loudness normalization; `0` mutes), read before each sentence. Set it with `keryx volume` |
 | `model` | `gemma3:4b` | Ollama model that shortens replies; empty to speak the opening sentences instead |
 | `ollama_host` | `http://localhost:11434` | Ollama server |
 | `duck_apps` | `["Spotify"]` | Windows process names turned down while keryx speaks; `[]` for none |
