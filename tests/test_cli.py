@@ -995,3 +995,42 @@ def test_voice_refuses_a_reserved_voice(capsys):
     capsys.readouterr()
     assert cli.main(["voice", "michael"]) == 2
     assert "am_michael is reserved" in capsys.readouterr().err
+
+
+def test_status_prints_the_volume_setting(sent, capsys):
+    assert cli.main(["status"]) == 0
+    assert '"volume": 100' in capsys.readouterr().out
+
+
+def test_volume_prints_sets_and_persists(capsys):
+    assert cli.main(["volume"]) == 0
+    assert capsys.readouterr().out.strip() == "100"
+    assert cli.main(["volume", "50"]) == 0
+    assert "50" in capsys.readouterr().out
+    assert Config.load().volume == 50
+    assert cli.main(["volume"]) == 0
+    assert capsys.readouterr().out.strip() == "50"
+    assert cli.main(["volume", "0"]) == 0
+    assert Config.load().volume == 0
+    assert cli.main(["volume", "100"]) == 0
+    assert Config.load().volume == 100
+
+
+@pytest.mark.parametrize("bad", ["-1", "101", "loud", "50.5", "\u00b2", "", "1_0", "\u0665\u0660"])
+def test_volume_refuses_invalid_values(capsys, bad):
+    cli.main(["volume", "60"])
+    capsys.readouterr()
+    assert cli.main(["volume", bad]) == 2
+    assert Config.load().volume == 60
+    assert capsys.readouterr().err
+
+
+def test_volume_refuses_extra_arguments(capsys):
+    assert cli.main(["volume", "50", "60"]) == 2
+    assert "usage" in capsys.readouterr().err
+
+
+def test_volume_notes_when_env_overrides(monkeypatch, capsys):
+    monkeypatch.setenv("KERYX_VOLUME", "25")
+    assert cli.main(["volume", "50"]) == 0
+    assert "KERYX_VOLUME in the environment overrides this" in capsys.readouterr().out

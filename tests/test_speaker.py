@@ -634,3 +634,83 @@ def test_speaker_render_applies_pronounce(tmp_path):
     assert capturing.texts == ["Look at clepsydra."]
     assert player.played == []
     sp.close()
+
+
+def test_volume_is_read_at_each_clip_and_applies_to_the_next_sentence(tmp_path):
+    import soundfile as sf
+
+    from keryx.config import Config
+
+    class ToneVoice:
+        def synth(self, text, voice=None):
+            return np.full(240, 0.5, dtype=np.float32), 24000
+
+        def has(self, spec):
+            return True
+
+    class RecordingPlayer(FakePlayer):
+        def __init__(self):
+            super().__init__()
+            self.peaks: list[float] = []
+
+        def play(self, wav, seconds, interrupt):
+            data, _ = sf.read(wav)
+            self.peaks.append(float(np.abs(data).max()))
+            return super().play(wav, seconds, interrupt)
+
+    player = RecordingPlayer()
+    sp = Speaker(lambda t: t, ToneVoice(), player, tmp_path)
+    try:
+        sp.submit(Utterance("First.", kind="notice", source="ariadne"))
+        wait_idle(sp)
+
+        Config(volume=50).save()
+        sp.submit(Utterance("Second.", kind="notice", source="pharos"))
+        wait_idle(sp)
+
+        Config(volume=0).save()
+        sp.submit(Utterance("Third.", kind="notice", source="ariadne"))
+        wait_idle(sp)
+    finally:
+        sp.close()
+
+    # Clips: ariadne (100), First (100), pharos (50), Second (50), cached ariadne (0), Third (0).
+    assert len(player.peaks) == 6
+    assert player.peaks[0] == pytest.approx(0.5, abs=1e-3)
+    assert player.peaks[1] == pytest.approx(0.5, abs=1e-3)
+    assert player.peaks[2] == pytest.approx(0.05, abs=1e-3)
+    assert player.peaks[3] == pytest.approx(0.05, abs=1e-3)
+    assert player.peaks[4] == 0.0
+    assert player.peaks[5] == 0.0
+
+
+def test_the_reply_clip_is_kept_before_volume(tmp_path):
+    class ToneVoice:
+        def synth(self, text, voice=None):
+            return np.full(240, 0.5, dtype=np.float32), 24000
+
+        def has(self, spec):
+            return True
+
+    from keryx.replies import ReplyClips
+
+    class Replies(ReplyClips):
+        def __init__(self):  # no folder: save only records
+            self.saved: list = []
+
+        def save(self, session, sentences):
+            self.saved.append((session, sentences))
+
+    replies = Replies()
+    sp = Speaker(
+        lambda t: t, ToneVoice(), FakePlayer(), tmp_path, replies=replies, volume=lambda: 0
+    )
+    try:
+        sp.submit(Utterance("Done.", kind="reply", session="s1"))
+        wait_idle(sp)
+    finally:
+        sp.close()
+    # Muted as it played, but a replay later (at whatever volume then) has the real audio.
+    ((session, clips),) = replies.saved
+    assert session == "s1"
+    assert [float(np.abs(samples).max()) for samples, _ in clips] == [0.5]

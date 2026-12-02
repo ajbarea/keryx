@@ -23,6 +23,8 @@ from typing import Protocol
 
 import numpy as np
 
+from keryx.config import volume_reader
+from keryx.loudness import apply_volume
 from keryx.player import Player
 from keryx.replies import ReplyClips
 from keryx.speaking import SpeakingSignal, envelope
@@ -92,12 +94,15 @@ class Speaker:
         pronounce: Callable[[str], str] | None = None,
         signal: SpeakingSignal | None = None,
         replies: ReplyClips | None = None,
+        volume: Callable[[], int] | None = None,
     ):
         """`voices` picks each session's voice; None speaks everything in the default.
         `pronounce` rewrites each sentence just before synthesis; `signal` tells klepsydra
-        which clip is playing; `replies` keeps each session's latest reply for it."""
+        which clip is playing; `replies` keeps each session's latest reply for it; `volume`
+        supplies the 0-100 playback volume read before each clip."""
         self._signal = signal
         self._replies = replies
+        self._volume = volume or volume_reader()
         self._shorten = shorten
         self._voices = voices
         self._pronounce = pronounce or (lambda text: text)
@@ -292,7 +297,10 @@ class Speaker:
         cost the rest."""
         try:
             with self._synth_lock:
-                samples, rate = self._speak(utt, sentence, announcement)
+                clean, rate = self._speak(utt, sentence, announcement)
+            # The reply clip klepsydra keeps is the unscaled one, so a replay follows the volume
+            # at replay time.
+            samples = apply_volume(clean, self._volume())
             wav = self._audio_dir / slot_name(next(self._slots))
             seconds = write_wav(wav, samples, rate)
         except Exception:
@@ -307,7 +315,7 @@ class Speaker:
         if not announcement:
             self.spoken.append(sentence)
         self._play_q.put((wav, seconds, utt, announcement, levels))
-        return samples, rate
+        return clean, rate
 
     def _speak(self, utt: Utterance, sentence: str, announcement: bool) -> tuple[np.ndarray, int]:
         said = self._pronounce(sentence)

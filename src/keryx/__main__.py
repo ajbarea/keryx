@@ -11,6 +11,7 @@ keryx again            say this terminal's last line again
 keryx pronounce [WORD [SAYING]]   list, forget (WORD only) or set how to say WORD; /ipa/ = phonemes
 keryx voice [NAME]     preview the voices and pick one, or set the one named (name or number)
 keryx voices [N]       say a line in each of the first N voices in the catalogue
+keryx volume [0-100]   show or set the speech volume (0 to 100)
 keryx stop             cut off current speech
 keryx daemon           run the speech daemon in the foreground
 """
@@ -47,6 +48,7 @@ COMMANDS = (
     "pronounce",
     "voice",
     "voices",
+    "volume",
     "stop",
     "daemon",
 )
@@ -216,6 +218,27 @@ def _reserve(cfg: Config, targets: list[str]) -> int:
     print("note: the daemon reads this when it starts (keryx off, then keryx on)")
     if Config.load().reserved_voices != names:
         print("note: KERYX_RESERVED_VOICES in the environment overrides this")
+    return 0
+
+
+def _volume(cfg: Config, targets: list[str]) -> int:
+    """`keryx volume`: show or set speech volume (0 to 100)."""
+    usage = "usage: keryx volume [0-100]"
+    if not targets:
+        print(cfg.volume)
+        return 0
+    if len(targets) != 1:
+        print(usage, file=sys.stderr)
+        return 2
+    raw = targets[0].strip()
+    level = int(raw) if raw.isascii() and raw.isdigit() else -1
+    if not (0 <= level <= 100):
+        print(f"keryx volume: {targets[0]!r} must be a whole number from 0 to 100", file=sys.stderr)
+        return 2
+    set_stored(volume=level)
+    print(f"volume: {level}")
+    if Config.load().volume != level:
+        print("note: KERYX_VOLUME in the environment overrides this")
     return 0
 
 
@@ -452,6 +475,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "voice":
         return _set_voice(cfg, args[1] if len(args) > 1 else None)
+
+    if cmd == "volume":
+        return _volume(cfg, args[1:])
 
     if cmd == "replay-hook":
         # Synchronous UserPromptSubmit: "say that again" replays instead of reaching Claude.
