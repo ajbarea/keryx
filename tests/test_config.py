@@ -248,17 +248,60 @@ def test_volume_env_override(monkeypatch):
     assert Config.load().volume == 40
 
 
-@pytest.mark.parametrize("bad", [-1, 101, 50.5, True, False, "50", None])
-def test_volume_invalid_in_file_falls_back_and_logs(tmp_path, monkeypatch, caplog, bad):
+@pytest.mark.parametrize("bad", [True, False, "50", None, float("nan")])
+def test_volume_of_the_wrong_type_in_file_falls_back_and_logs(tmp_path, monkeypatch, caplog, bad):
     _write(tmp_path, monkeypatch, {"volume": bad})
     with caplog.at_level("WARNING", logger="keryx"):
         assert Config.load(env=False).volume == 100
     assert "volume" in caplog.text
 
 
-@pytest.mark.parametrize("bad", ["-1", "101", "loud", "50.5"])
-def test_volume_invalid_in_env_falls_back_and_logs(monkeypatch, caplog, bad):
+@pytest.mark.parametrize(("value", "want"), [(-1, 0), (101, 100), (-5.0, 0), (250.7, 100)])
+def test_volume_out_of_range_in_file_clamps_and_logs(tmp_path, monkeypatch, caplog, value, want):
+    _write(tmp_path, monkeypatch, {"volume": value})
+    with caplog.at_level("WARNING", logger="keryx"):
+        assert Config.load(env=False).volume == want
+    assert "volume" in caplog.text
+
+
+@pytest.mark.parametrize(("value", "want"), [(50.0, 50), (49.6, 50), (0.0, 0), (100.0, 100)])
+def test_volume_as_a_float_in_file_rounds(tmp_path, monkeypatch, caplog, value, want):
+    _write(tmp_path, monkeypatch, {"volume": value})
+    with caplog.at_level("WARNING", logger="keryx"):
+        assert Config.load(env=False).volume == want
+    assert caplog.text == ""
+
+
+@pytest.mark.parametrize(("bad", "want"), [("-1", 0), ("101", 100), ("loud", 100), ("50.5", 100)])
+def test_volume_invalid_in_env_falls_back_and_logs(monkeypatch, caplog, bad, want):
     monkeypatch.setenv("KERYX_VOLUME", bad)
     with caplog.at_level("WARNING", logger="keryx"):
-        assert Config.load().volume == 100
+        assert Config.load().volume == want
     assert "volume" in caplog.text.lower()
+
+
+def test_write_raw_replaces_the_file_whole(tmp_path, monkeypatch):
+    from keryx.config import config_path, write_raw
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    write_raw({"volume": 10})
+    before = config_path().stat().st_ino
+    write_raw({"volume": 20})
+    # A new file swapped in (os.replace), never the old one emptied and rewritten in place.
+    assert config_path().stat().st_ino != before
+    assert Config.load(env=False).volume == 20
+    assert [p.name for p in config_path().parent.iterdir()] == ["config.json"]
+
+
+def test_volume_reader_loads_again_only_when_the_file_changes(tmp_path, monkeypatch, caplog):
+    from keryx.config import set_stored, volume_reader
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    read = volume_reader()
+    assert read() == 100
+    set_stored(volume=30, keep_alive="soon")
+    with caplog.at_level("WARNING", logger="keryx"):
+        assert [read() for _ in range(5)] == [30] * 5
+    assert caplog.text.count("keep_alive") == 1
+    set_stored(volume=70)
+    assert read() == 70

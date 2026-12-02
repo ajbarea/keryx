@@ -23,7 +23,7 @@ back to the default, and the daemon log names it; `speak_only` instead lets nobo
 | `speak_only` | `[]` | Only these sessions speak: session ids, or files (an absolute or `~` path) listing one id a line (text after a `#` is a comment), read at every hook event, so editing the file takes effect at once. A session id changes on `/clear`, so a file the caller keeps current (such as an orchestrator's session record) outlasts a raw id. Every other session's hook stops before the daemon, so it costs nothing. A file that cannot be read, is not a regular file, or is over 64 KiB names nobody. `[]`: every session speaks. Set it with `keryx speak-only` |
 | `speed` | `1.0` | Speaking rate |
 | `loudness` | `-16.0` | Loudness (LUFS) every sentence is brought to before it plays |
-| `volume` | `100` | Speech volume (`0` to `100`, applied on a -40 dB to 0 dB curve after loudness normalization; `0` mutes), read before each sentence. Set it with `keryx volume` |
+| `volume` | `100` | Speech volume (`0` to `100`, applied on a -40 dB to 0 dB curve after loudness normalization; `0` mutes). Read as each sentence is synthesized, so a change reaches the speech within the few sentences already queued. Out-of-range numbers clamp to `0` or `100`; a float rounds. Set it with `keryx volume` |
 | `model` | `gemma3:4b` | Ollama model that shortens replies; empty to speak the opening sentences instead |
 | `ollama_host` | `http://localhost:11434` | Ollama server |
 | `keep_alive` | `5m` | How long Ollama keeps the summarizer loaded after a reply or a warm-up: a Go duration such as `90s` or `10m`, or seconds. `0` unloads after every reply, the lightest setting; the next reply then waits about 5 s for the model to load. Anything else falls back to `5m` with a warning |

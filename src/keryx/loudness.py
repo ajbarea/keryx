@@ -84,19 +84,13 @@ def apply_volume(samples: np.ndarray, volume: float) -> np.ndarray:
     return (samples * gain).astype(samples.dtype)
 
 
-def normalize(
-    samples: np.ndarray,
-    rate: int,
-    target_lufs: float = TARGET_LUFS,
-    volume: float = 100,
-) -> np.ndarray:
-    """`samples` at `target_lufs` (at most `MAX_GAIN_DB` of lift), peaks limited, then scaled by
-    `volume` (0-100); silence and empty clips come back as given."""
+def normalize(samples: np.ndarray, rate: int, target_lufs: float = TARGET_LUFS) -> np.ndarray:
+    """`samples` at `target_lufs` (at most `MAX_GAIN_DB` of lift), peaks limited; silence and
+    empty clips come back as given."""
     if samples.size == 0:
         return samples
     measured = loudness(samples, rate)
     if not math.isfinite(measured):
         return samples
     gain = 10 ** (min(target_lufs - measured, MAX_GAIN_DB) / 20)
-    limited = limit((samples * gain).astype(samples.dtype), rate)
-    return apply_volume(limited, volume)
+    return limit((samples * gain).astype(samples.dtype), rate)

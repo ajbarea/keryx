@@ -9,6 +9,8 @@ import math
 import os
 import re
 import shutil
+import tempfile
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -115,6 +117,10 @@ class Config:
             raw["keep_alive"], bool
         ):
             raw["keep_alive"] = str(raw["keep_alive"])
+        # A volume of 50.0 (a slider's float) is as good as 50.
+        volume = raw.get("volume")
+        if isinstance(volume, float) and math.isfinite(volume):
+            raw["volume"] = round(volume)
         defaults = cls()
         # A value of the wrong type (a string where a list belongs) falls back to the default.
         misfits = [
@@ -157,12 +163,9 @@ class Config:
             )
             cfg.keep_alive = defaults.keep_alive
         if not (0 <= cfg.volume <= 100):
-            log.warning(
-                "volume %r is outside 0 to 100; using %s",
-                cfg.volume,
-                defaults.volume,
-            )
-            cfg.volume = defaults.volume
+            nearest = min(max(cfg.volume, 0), 100)
+            log.warning("volume %r is outside 0 to 100; using %s", cfg.volume, nearest)
+            cfg.volume = nearest
         return cfg
 
     def save(self) -> None:
@@ -183,9 +186,39 @@ def read_raw() -> dict:
 
 
 def write_raw(raw: dict) -> None:
+    """Replace the file whole, so a reader (the speaker reads it before every clip) never sees
+    it half written."""
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(raw, indent=2) + "\n")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(raw, indent=2) + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def volume_reader() -> Callable[[], int]:
+    """A function returning the volume setting, which loads the config again only when the
+    file has changed (so a bad value is not warned about again for every clip)."""
+    key_seen: object = object()
+    volume = Config().volume
+
+    def read() -> int:
+        nonlocal key_seen, volume
+        try:
+            st = config_path().stat()
+            key: object = (st.st_ino, st.st_mtime_ns, st.st_size)
+        except OSError:
+            key = None
+        if key != key_seen:
+            key_seen, volume = key, Config.load().volume
+        return volume
+
+    return read
 
 
 def set_stored(**changes: object) -> None:

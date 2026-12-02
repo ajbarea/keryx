@@ -682,3 +682,35 @@ def test_volume_is_read_at_each_clip_and_applies_to_the_next_sentence(tmp_path):
     assert player.peaks[3] == pytest.approx(0.05, abs=1e-3)
     assert player.peaks[4] == 0.0
     assert player.peaks[5] == 0.0
+
+
+def test_the_reply_clip_is_kept_before_volume(tmp_path):
+    class ToneVoice:
+        def synth(self, text, voice=None):
+            return np.full(240, 0.5, dtype=np.float32), 24000
+
+        def has(self, spec):
+            return True
+
+    from keryx.replies import ReplyClips
+
+    class Replies(ReplyClips):
+        def __init__(self):  # no folder: save only records
+            self.saved: list = []
+
+        def save(self, session, sentences):
+            self.saved.append((session, sentences))
+
+    replies = Replies()
+    sp = Speaker(
+        lambda t: t, ToneVoice(), FakePlayer(), tmp_path, replies=replies, volume=lambda: 0
+    )
+    try:
+        sp.submit(Utterance("Done.", kind="reply", session="s1"))
+        wait_idle(sp)
+    finally:
+        sp.close()
+    # Muted as it played, but a replay later (at whatever volume then) has the real audio.
+    ((session, clips),) = replies.saved
+    assert session == "s1"
+    assert [float(np.abs(samples).max()) for samples, _ in clips] == [0.5]

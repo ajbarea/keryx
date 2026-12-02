@@ -1016,7 +1016,7 @@ def test_volume_prints_sets_and_persists(capsys):
     assert Config.load().volume == 100
 
 
-@pytest.mark.parametrize("bad", ["-1", "101", "loud", "50.5", "\u00b2", ""])
+@pytest.mark.parametrize("bad", ["-1", "101", "loud", "50.5", "\u00b2", "", "1_0", "\u0665\u0660"])
 def test_volume_refuses_invalid_values(capsys, bad):
     cli.main(["volume", "60"])
     capsys.readouterr()

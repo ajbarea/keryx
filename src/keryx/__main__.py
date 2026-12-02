@@ -231,10 +231,7 @@ def _volume(cfg: Config, targets: list[str]) -> int:
         print(usage, file=sys.stderr)
         return 2
     raw = targets[0].strip()
-    try:
-        level = int(raw) if raw else -1
-    except ValueError:
-        level = -1
+    level = int(raw) if raw.isascii() and raw.isdigit() else -1
     if not (0 <= level <= 100):
         print(f"keryx volume: {targets[0]!r} must be a whole number from 0 to 100", file=sys.stderr)
         return 2

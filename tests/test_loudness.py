@@ -105,19 +105,18 @@ def test_apply_volume_scales_and_leaves_100_unchanged():
         assert apply_volume(empty, level).size == 0
 
 
-def test_normalize_applies_volume_after_limiter_and_never_clips():
+def test_volume_after_the_limiter_never_clips():
     clip = speechlike(level=0.05)
     clip[RATE // 2] = 0.9
     ceiling = 10 ** (CEILING_DBFS / 20) + 1e-6
-    out_100 = normalize(clip, RATE, volume=100)
-    assert np.array_equal(out_100, normalize(clip, RATE))
+    out_100 = apply_volume(normalize(clip, RATE), 100)
     assert np.abs(out_100).max() <= ceiling
 
-    out_50 = normalize(clip, RATE, volume=50)
+    out_50 = apply_volume(normalize(clip, RATE), 50)
     assert np.allclose(out_50, out_100 * 0.1, atol=1e-6)
     assert np.abs(out_50).max() <= ceiling
 
-    out_0 = normalize(clip, RATE, volume=0)
+    out_0 = apply_volume(normalize(clip, RATE), 0)
     assert np.all(out_0 == 0.0)
 
 
