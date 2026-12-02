@@ -119,8 +119,8 @@ class Config:
             raw["keep_alive"] = str(raw["keep_alive"])
         # A volume of 50.0 (a slider's float) is as good as 50.
         volume = raw.get("volume")
-        if isinstance(volume, float) and math.isfinite(volume):
-            raw["volume"] = round(volume)
+        if isinstance(volume, float) and not math.isnan(volume):
+            raw["volume"] = round(min(max(volume, -1.0), 101.0))  # an infinity clamps below
         defaults = cls()
         # A value of the wrong type (a string where a list belongs) falls back to the default.
         misfits = [
@@ -188,10 +188,12 @@ def read_raw() -> dict:
 def write_raw(raw: dict) -> None:
     """Replace the file whole, so a reader (the speaker reads it before every clip) never sees
     it half written."""
-    path = config_path()
+    path = config_path().resolve()  # a symlinked config.json keeps its link
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
+        with contextlib.suppress(OSError):
+            os.fchmod(fd, path.stat().st_mode & 0o777)
         with os.fdopen(fd, "w") as f:
             f.write(json.dumps(raw, indent=2) + "\n")
         os.replace(tmp, path)

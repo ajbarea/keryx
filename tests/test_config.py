@@ -305,3 +305,25 @@ def test_volume_reader_loads_again_only_when_the_file_changes(tmp_path, monkeypa
     assert caplog.text.count("keep_alive") == 1
     set_stored(volume=70)
     assert read() == 70
+
+
+@pytest.mark.parametrize(("value", "want"), [(float("-inf"), 0), (float("inf"), 100)])
+def test_volume_infinite_in_file_clamps(tmp_path, monkeypatch, value, want):
+    _write(tmp_path, monkeypatch, {"volume": value})
+    assert Config.load(env=False).volume == want
+
+
+def test_write_raw_keeps_a_symlinked_config_and_its_mode(tmp_path, monkeypatch):
+    from keryx.config import config_path, write_raw
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    real = tmp_path / "dotfiles" / "keryx.json"
+    real.parent.mkdir()
+    real.write_text("{}")
+    real.chmod(0o644)
+    config_path().parent.mkdir(parents=True)
+    config_path().symlink_to(real)
+    write_raw({"volume": 30})
+    assert config_path().is_symlink()
+    assert Config.load(env=False).volume == 30
+    assert real.stat().st_mode & 0o777 == 0o644
