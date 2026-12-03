@@ -11,3 +11,7 @@ COMMITS.md
 site/
 *.log
 logs/
+
+# Mermaid renderer (docs_hooks/): its npm install and the drawings it caches
+docs_hooks/node_modules/
+.cache/mermaid-svg/

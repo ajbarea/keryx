@@ -12,6 +12,7 @@ on:
     paths:
       - "docs/**"
       - "overrides/**"
+      - "docs_hooks/**"
       - "zensical.toml"
       - "pyproject.toml"
       - "uv.lock"
@@ -49,9 +50,30 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      # --strict turns Zensical warnings, such as a broken link, into errors.
+      # docs_hooks/mermaid_svg.py draws each Mermaid diagram to inline SVG with the Mermaid
+      # CLI (Node 22.13+, the runner's Chrome). Drawings are cached by content, so an
+      # unchanged diagram skips Node and Chrome entirely.
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Cache Mermaid drawings
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/mermaid-svg
+            docs_hooks/node_modules
+          key: mermaid-svg-${{ hashFiles('docs_hooks/package-lock.json', 'docs_hooks/mermaid.css', 'docs/**/*.md') }}
+          restore-keys: mermaid-svg-
+
+      # --strict turns Zensical warnings, such as a broken link, into errors, and
+      # MERMAID_SVG_REQUIRED makes a diagram that cannot be drawn at build time one too.
+      # python -m puts the repo root on the import path, for docs_hooks.
       - name: Build documentation
-        run: uv run --no-sync zensical build --clean --strict
+        env:
+          MERMAID_SVG_REQUIRED: "1"
+        run: uv run --no-sync python -m zensical build --clean --strict
 
       - name: Configure Pages
         if: github.event_name != 'pull_request'

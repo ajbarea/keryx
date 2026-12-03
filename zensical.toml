@@ -23,8 +23,42 @@ nav = [
 extra_css = ["stylesheets/landing.css", "stylesheets/extra.css"]
 extra_javascript = ["javascripts/reveal.js"]
 
-# No [project.markdown_extensions]: defining one replaces Zensical's defaults, which already
-# carry md_in_html, attr_list, emoji and the mermaid fence this site uses.
+# Zensical's default Markdown extensions, restated because naming any extension replaces the
+# whole list. The one change: the mermaid fence is drawn to inline SVG at build time by
+# docs_hooks/mermaid_svg.py (techne's docs-site skill), so a diagram never flashes its source.
+[project.markdown_extensions.abbr]
+[project.markdown_extensions.admonition]
+[project.markdown_extensions.attr_list]
+[project.markdown_extensions.def_list]
+[project.markdown_extensions.footnotes]
+[project.markdown_extensions.md_in_html]
+[project.markdown_extensions.toc]
+permalink = true
+[project.markdown_extensions.pymdownx.arithmatex]
+generic = true
+[project.markdown_extensions.pymdownx.betterem]
+[project.markdown_extensions.pymdownx.caret]
+[project.markdown_extensions.pymdownx.details]
+[project.markdown_extensions.pymdownx.emoji]
+emoji_generator = "zensical.extensions.emoji.to_svg"
+emoji_index = "zensical.extensions.emoji.twemoji"
+[project.markdown_extensions.pymdownx.highlight]
+anchor_linenums = true
+line_spans = "__span"
+pygments_lang_class = true
+[project.markdown_extensions.pymdownx.inlinehilite]
+[project.markdown_extensions.pymdownx.keys]
+[project.markdown_extensions.pymdownx.magiclink]
+[project.markdown_extensions.pymdownx.mark]
+[project.markdown_extensions.pymdownx.smartsymbols]
+[project.markdown_extensions.pymdownx.superfences]
+custom_fences = [{ name = "mermaid", class = "mermaid", format = "docs_hooks.mermaid_svg.fence" }]
+[project.markdown_extensions.pymdownx.tabbed]
+alternate_style = true
+combine_header_slug = true
+[project.markdown_extensions.pymdownx.tasklist]
+custom_checkbox = true
+[project.markdown_extensions.pymdownx.tilde]
 
 # ---------------------------------------------------------------------------
 # Theme

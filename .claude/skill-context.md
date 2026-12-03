@@ -38,7 +38,7 @@ Repo-specific facts the techne skills read. Logic lives in the skills; only fact
 
 ### Phase 4 — Docs
 
-- `make docs-build` → `zensical build --clean --strict`
+- `make docs-build` → `python -m zensical build --clean --strict` (python -m so `docs_hooks` imports)
 
 ### Fast audit
 
@@ -87,7 +87,7 @@ Subagent scan-area split:
 - workflow: `.github/workflows/docs.yml`
 - css_files: `docs/stylesheets/landing.css`, `docs/stylesheets/extra.css`
 - js_files: `docs/javascripts/reveal.js`
-- build_command: `uv run --no-sync zensical build --clean --strict`
+- build_command: `uv run --no-sync python -m zensical build --clean --strict`
 - site_url: `https://ajbarea.github.io/keryx/`
 - action_pins: full-SHA pins with a `# vX.Y.Z` comment, kept current by Dependabot; the same
   pins as sphragis's `docs.yml`
