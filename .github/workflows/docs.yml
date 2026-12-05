@@ -61,11 +61,16 @@ jobs:
       - name: Cache Mermaid drawings
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            .cache/mermaid-svg
-            docs_hooks/node_modules
-          key: mermaid-svg-${{ hashFiles('docs_hooks/package-lock.json', 'docs_hooks/mermaid.css', 'docs/**/*.md') }}
+          path: .cache/mermaid-svg
+          key: mermaid-svg-${{ hashFiles('docs/**/*.md', 'docs_hooks/*') }}
           restore-keys: mermaid-svg-
+      # Keyed on the lockfile alone, with no restore-keys: a docs edit never saves
+      # another copy of node_modules, and a lockfile bump installs fresh.
+      - name: Cache the Mermaid CLI
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: docs_hooks/node_modules
+          key: mermaid-cli-${{ runner.os }}-${{ hashFiles('docs_hooks/package-lock.json') }}
 
       # --strict turns Zensical warnings, such as a broken link, into errors, and
       # MERMAID_SVG_REQUIRED makes a diagram that cannot be drawn at build time one too.
