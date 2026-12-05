@@ -272,6 +272,10 @@ _renderer = _Renderer()
 atexit.register(_renderer.close)
 
 
+def _draw(source: str, svg_id: str) -> str:
+    return _renderer.draw(source, svg_id)
+
+
 def render(source: str) -> str:
     """The SVG for one diagram, from the cache or freshly drawn.
 
@@ -285,7 +289,7 @@ def render(source: str) -> str:
     with _render_lock:
         if hit.is_file():
             return hit.read_text(encoding="utf-8")
-        svg = _renderer.draw(source, f"mermaid-{key[:12]}")
+        svg = _draw(source, f"mermaid-{key[:12]}")
         cache.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=cache, suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
