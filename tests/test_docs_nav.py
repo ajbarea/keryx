@@ -59,7 +59,7 @@ def test_mermaid_is_drawn_at_build() -> None:
         _extensions(project.get("markdown_extensions")), "pymdownx.superfences"
     )
     fences = superfences.get("custom_fences", []) if isinstance(superfences, dict) else []
-    assert any(f.get("name") == "mermaid" and _formatter(f) == FORMAT for f in fences), (
+    assert any(f.get("name") == "mermaid" and f.get("format") == FORMAT for f in fences), (
         f"docs/ has a mermaid block, but zensical.toml does not draw it with {FORMAT}"
     )
     assert (ROOT / "docs_hooks" / "mermaid_svg.py").is_file(), "docs_hooks/ is not synced"
@@ -73,11 +73,12 @@ def _dotted(value: object) -> object:
 
 
 def _formatter(fence: dict) -> object:
-    """A fence's formatter as a dotted path: missing means superfences' default, and
-    Zensical also accepts { object = "<dotted path>" }."""
+    """A fence's formatter as a dotted path; missing means superfences' default. Zensical
+    reads { object, kwds } as a factory it calls to build the formatter, so that form is
+    never the same formatter as a dotted path."""
     value = fence.get("format", FENCE_CODE)
     if isinstance(value, dict):
-        value = value.get("object", FENCE_CODE)
+        return ("factory", str(value.get("object", FENCE_CODE)), repr(value.get("kwds", {})))
     return _dotted(value)
 
 
