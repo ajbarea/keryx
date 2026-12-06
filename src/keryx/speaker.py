@@ -64,7 +64,7 @@ class SpeechQueue(Protocol):
     def render(self, text: str, path: Path, voice: VoiceSpec | None = None) -> float: ...
 
 
-_Clip = tuple[Path | None, float, "Utterance", bool, list[float]]
+_Clip = tuple[Path | None, float, "Utterance", bool, list[float], str]
 
 
 @dataclass
@@ -283,7 +283,7 @@ class Speaker:
             except Exception:
                 log.exception("could not synthesize %r", utt.text[:80])
             finally:
-                self._play_q.put((None, 0.0, utt, False, []))
+                self._play_q.put((None, 0.0, utt, False, [], ""))
         self._play_q.put(None)
 
     @staticmethod
@@ -312,9 +312,7 @@ class Speaker:
                 levels = envelope(samples, rate)
             except Exception as exc:  # the clip still plays, without a wave
                 log.debug("could not compute the envelope: %s", exc)
-        if not announcement:
-            self.spoken.append(sentence)
-        self._play_q.put((wav, seconds, utt, announcement, levels))
+        self._play_q.put((wav, seconds, utt, announcement, levels, sentence))
         return clean, rate
 
     def _speak(self, utt: Utterance, sentence: str, announcement: bool) -> tuple[np.ndarray, int]:
@@ -343,7 +341,7 @@ class Speaker:
                 continue
             if item is None:
                 break
-            wav, seconds, utt, announcement, levels = item
+            wav, seconds, utt, announcement, levels, sentence = item
             if wav is None:
                 with self._cond:
                     self._active.remove(utt)
@@ -366,11 +364,14 @@ class Speaker:
                 self._signal.clear(utt)  # cut off or failed; a finished clip's file just ages out
             if heard is None:
                 continue
-            if announcement and heard:
-                with self._cond:
-                    self._last_source = utt.source
-                    utt.announced = True
-                self.spoken.append(f"{utt.source}:")
+            if announcement:
+                if heard:
+                    with self._cond:
+                        self._last_source = utt.source
+                        utt.announced = True
+                    self.spoken.append(sentence)
+            else:
+                self.spoken.append(sentence)
         if ducked:
             self._safely(self._player.unduck)
 

@@ -198,10 +198,7 @@ def test_stop_cancels_audio_already_queued_behind_another_session(make):
     sp.submit(Utterance("B speaks first.", session="b"))
     assert player.started.wait(2)
     sp.submit(Utterance("A is queued.", session="a"))
-    deadline = time.time() + 2
-    while "A is queued." not in sp.spoken:  # synthesized, waiting for playback
-        assert time.time() < deadline
-        time.sleep(0.01)
+    wait_for(lambda: sp._play_q.full() and not sp._pending)  # synthesized, waiting for playback
     sp.stop("a")
     player.release.set()
     wait_idle(sp)
@@ -473,6 +470,35 @@ def test_again_keeps_the_repo_announcement(make):
     assert list(sp.spoken)[-4:] == ["ariadne:", "Done.", "ariadne:", "Done."]
 
 
+def test_spoken_keeps_announcement_before_sentence_when_playback_lags(make):
+    announce_started = threading.Event()
+    release_announce = threading.Event()
+
+    class LaggingAnnouncePlayer(FakePlayer):
+        def play(self, wav, seconds, interrupt):
+            # Hold the announcement clip until the body sentence has finished synthesizing.
+            if len(self.played) % 2 == 0:
+                announce_started.set()
+                release_announce.wait(2)
+            return super().play(wav, seconds, interrupt)
+
+    sp = make(LaggingAnnouncePlayer())
+    sp.submit(Utterance("Done.", kind="notice", session="a", source="ariadne"))
+    assert announce_started.wait(2)
+    wait_for(lambda: sp._play_q.full() and not sp._pending)
+    release_announce.set()
+    wait_idle(sp)
+
+    announce_started.clear()
+    release_announce.clear()
+    sp.again("a")
+    assert announce_started.wait(2)
+    wait_for(lambda: sp._play_q.full() and not sp._pending)
+    release_announce.set()
+    wait_idle(sp)
+    assert list(sp.spoken)[-4:] == ["ariadne:", "Done.", "ariadne:", "Done."]
+
+
 def test_pronunciations_change_what_is_synthesized_not_what_is_logged(tmp_path):
     said = []
 
@@ -553,7 +579,7 @@ def test_a_line_not_yet_playing_cannot_be_said_again(make):
     sp.submit(Utterance("Heard.", kind="notice", session="a"))
     assert player.started.wait(2)
     sp.submit(Utterance("Not yet.", kind="notice", session="b"))
-    wait_for(lambda: "Not yet." in sp.spoken)  # synthesized, queued behind the first
+    wait_for(lambda: sp._play_q.full() and not sp._pending)  # synthesized, queued behind the first
     assert sp.again("b") is False
     player.release.set()
     wait_idle(sp)
@@ -577,7 +603,7 @@ def test_stop_reaches_what_a_terminal_left_speaking_under_an_old_session(make):
     sp.submit(Utterance("Old.", session="old", terminal="9:1"))
     assert player.started.wait(2)
     sp.submit(Utterance("Elsewhere.", session="other", terminal="8:1"))
-    wait_for(lambda: "Elsewhere." in sp.spoken)
+    wait_for(lambda: sp._play_q.full() and not sp._pending)
     sp.stop("new", "9:1")  # /clear: the terminal's new session sends the next prompt
     player.release.set()
     wait_idle(sp)
