@@ -29,7 +29,7 @@ mod-test:                   ## claude plugin test, a real-engine /keryx, and str
 	npx --yes -p typescript@$(TYPESCRIPT_VERSION) tsc --noEmit -p .
 
 docs:                       ## Serve the documentation site with live reload
-	uv run zensical serve
+	uv run python -m zensical serve
 
 docs-build:                 ## Build the documentation site into site/; warnings fail the build
-	uv run zensical build --clean --strict
+	uv run python -m zensical build --clean --strict
