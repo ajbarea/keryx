@@ -1,13 +1,11 @@
 # IMPL
 
-## Branch feat/mermaid-build-svg (ajbarea/techne#488)
+## Mermaid diagrams at build time (ajbarea/techne#488) ✅
 
-Slice: Mermaid diagrams drawn to inline SVG at build time (`docs_hooks/`, synced from techne's
-docs-site template), so no source flashes and nothing shifts.
-- ✅ hook synced byte-equal to techne#522; strict build clean; CI requires build-time SVG.
-- 📋 merge after techne#522; watch the Pages deploy; live-measure first paint + layout shift
-  (1920 and 390, both schemes) and fill the PR table; then phase 2 (figure redesign).
-Verify: `MERMAID_SVG_REQUIRED=1 uv run python -m zensical build --clean --strict`.
+keryx#122 merged and deployed 12-05: the architecture diagram is inline SVG from the first
+frame (live: source never shows, diagram at 0.26-0.41 s, diagram shift 0). The shared site
+test is synced from techne; `sync_shared.py --check` keeps it current. Next for diagrams:
+phase 2 redesign (techne docs-site figure system).
 
 ## Current: CITATION.cff for Zenodo (#106)
 
