@@ -11,11 +11,16 @@ alternatives that were rejected.
 ## The pipeline
 
 ```mermaid
-graph LR
-  A[Hook] --> B[Daemon]
-  B --> C[Shorten]
-  C --> D[Speak]
-  D --> E[Play]
+flowchart LR
+    accTitle: From a reply to speech
+    accDescr: Claude Code's Stop hook sends the reply to the daemon. A reply over 200 characters goes to gemma3:4b, which shortens it to one or two sentences; a shorter one goes straight on. Kokoro-82M speaks it, and the player plays the WAV.
+    %% motion: Hook Daemon Shorten Speak Play
+    Hook["Stop hook"] -->|reply| Daemon["Daemon"]
+    Daemon -->|over 200 characters| Shorten["Shorten<br/>gemma3:4b"]:::model
+    Shorten -->|1-2 sentences| Speak["Speak<br/>Kokoro-82M"]:::model
+    Daemon -->|short reply| Speak
+    Speak -->|WAV| Play["Play"]:::output
+    class Hook,Daemon process
 ```
 
 The hook is Claude Code's `Stop` hook, calling the daemon over a Unix socket. Shortening goes
