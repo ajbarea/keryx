@@ -64,9 +64,6 @@ class SpeechQueue(Protocol):
     def render(self, text: str, path: Path, voice: VoiceSpec | None = None) -> float: ...
 
 
-_Clip = tuple[Path | None, float, "Utterance", bool, list[float], str]
-
-
 @dataclass
 class Utterance:
     text: str
@@ -81,6 +78,18 @@ class Utterance:
     heard: bool = False  # its first sentence has started playing
     announced: bool = False  # its source name was heard before the line
     always_announce: bool = False  # a replay repeats the name it was first heard with
+
+
+@dataclass(frozen=True, slots=True)
+class _Clip:
+    """One sentence's audio for the play thread; no `wav` marks all of `utt`'s audio queued."""
+
+    utt: Utterance
+    wav: Path | None = None
+    seconds: float = 0.0
+    announcement: bool = False
+    levels: list[float] = field(default_factory=list)
+    sentence: str = ""  # what `spoken` records once the clip plays
 
 
 class Speaker:
@@ -118,8 +127,7 @@ class Speaker:
         self._last_source = ""  # the repo whose name was last heard
         self._announcements: dict[tuple[str, VoiceSpec | None], tuple[np.ndarray, int]] = {}
         self._slots = itertools.cycle(range(RING))
-        # (wav, seconds, utt, announcement, envelope) to play, (None, 0, utt, False, []) once
-        # utt's audio is all queued, None to shut down.
+        # A clip to play, a clip without audio once its utt's audio is all queued, None to stop.
         self._play_q: queue.Queue[_Clip | None] = queue.Queue(PLAY_AHEAD)
         self._closed = False
         self._synthesizing = False  # the synth thread holds an utterance
@@ -283,7 +291,7 @@ class Speaker:
             except Exception:
                 log.exception("could not synthesize %r", utt.text[:80])
             finally:
-                self._play_q.put((None, 0.0, utt, False, [], ""))
+                self._play_q.put(_Clip(utt))
         self._play_q.put(None)
 
     @staticmethod
@@ -312,7 +320,7 @@ class Speaker:
                 levels = envelope(samples, rate)
             except Exception as exc:  # the clip still plays, without a wave
                 log.debug("could not compute the envelope: %s", exc)
-        self._play_q.put((wav, seconds, utt, announcement, levels, sentence))
+        self._play_q.put(_Clip(utt, wav, seconds, announcement, levels, sentence))
         return clean, rate
 
     def _speak(self, utt: Utterance, sentence: str, announcement: bool) -> tuple[np.ndarray, int]:
@@ -341,7 +349,7 @@ class Speaker:
                 continue
             if item is None:
                 break
-            wav, seconds, utt, announcement, levels, sentence = item
+            utt, wav, announcement = item.utt, item.wav, item.announcement
             if wav is None:
                 with self._cond:
                     self._active.remove(utt)
@@ -354,9 +362,9 @@ class Speaker:
             if self._signal is not None:
                 spec = utt.voice or getattr(self._voice, "voice", None)
                 voice = spec.label() if isinstance(spec, VoiceSpec) else ""
-                self._signal.start(utt, seconds, levels, voice, utt.terminal, utt.session)
+                self._signal.start(utt, item.seconds, item.levels, voice, utt.terminal, utt.session)
             try:
-                heard = self._player.play(wav, seconds, utt.cancelled)
+                heard = self._player.play(wav, item.seconds, utt.cancelled)
             except Exception:
                 log.exception("could not play %s", wav)
                 heard = None
@@ -364,14 +372,13 @@ class Speaker:
                 self._signal.clear(utt)  # cut off or failed; a finished clip's file just ages out
             if heard is None:
                 continue
-            if announcement:
-                if heard:
-                    with self._cond:
-                        self._last_source = utt.source
-                        utt.announced = True
-                    self.spoken.append(sentence)
-            else:
-                self.spoken.append(sentence)
+            if not announcement:
+                self.spoken.append(item.sentence)  # heard, or cut off partway
+            elif heard:
+                with self._cond:
+                    self._last_source = utt.source
+                    utt.announced = True
+                self.spoken.append(item.sentence)
         if ducked:
             self._safely(self._player.unduck)
 
