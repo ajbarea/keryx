@@ -1,16 +1,9 @@
 # IMPL
 
-## Branch feat/mermaid-p2 (ajbarea/techne#528)
+## Figures, phase 2 (ajbarea/techne#528) ✅
 
-Slice: this site's Mermaid figures redrawn to techne's figure system.
-- ✅ figure system synced from techne (ajbarea/techne#528): role shapes and colours,
-  legend, phone twin, one pulse; `figures.css` + `figures.js` listed in zensical.toml.
-- ✅ pipeline shows the short-reply bypass, both models (gemma3:4b, Kokoro-82M) and
-  the 200-character threshold; wide drawing when the column allows, twin otherwise.
-- 📋 merge after techne#528; watch the Pages deploy; live-measure first paint, CLS and
-  pulse frame time (1920 + 390, both schemes, three loads, techne#522's method).
-Shots: briefing shots/2026-12-07/mermaid-p2-figures/.
-Verify: `MERMAID_SVG_REQUIRED=1 uv run python -m zensical build --clean --strict`.
+#126 merged and deployed 12-07: diagrams redrawn with techne's figure system. Live after deploy, 1920 + 390, both schemes, three loads: each figure draws at or before first paint, shift after 600 ms about 0, pulse p95 16.7-16.8 ms (4x-slowed phone too).
+Shots: briefing shots/2026-12-07/mermaid-p2-figures.
 
 ## Current: CITATION.cff for Zenodo (#106)
 
