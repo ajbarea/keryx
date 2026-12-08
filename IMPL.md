@@ -1,11 +1,16 @@
 # IMPL
 
-## Mermaid diagrams at build time (ajbarea/techne#488) ✅
+## Branch feat/mermaid-p2 (ajbarea/techne#528)
 
-keryx#122 merged and deployed 12-05: the architecture diagram is inline SVG from the first
-frame (live: source never shows, diagram at 0.26-0.41 s, diagram shift 0). The shared site
-test is synced from techne; `sync_shared.py --check` keeps it current. Next for diagrams:
-phase 2 redesign (techne docs-site figure system).
+Slice: this site's Mermaid figures redrawn to techne's figure system.
+- ✅ figure system synced from techne (ajbarea/techne#528): role shapes and colours,
+  legend, phone twin, one pulse; `figures.css` + `figures.js` listed in zensical.toml.
+- ✅ pipeline shows the short-reply bypass, both models (gemma3:4b, Kokoro-82M) and
+  the 200-character threshold; wide drawing when the column allows, twin otherwise.
+- 📋 merge after techne#528; watch the Pages deploy; live-measure first paint, CLS and
+  pulse frame time (1920 + 390, both schemes, three loads, techne#522's method).
+Shots: briefing shots/2026-12-07/mermaid-p2-figures/.
+Verify: `MERMAID_SVG_REQUIRED=1 uv run python -m zensical build --clean --strict`.
 
 ## Current: CITATION.cff for Zenodo (#106)
 

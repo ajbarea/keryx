@@ -20,8 +20,8 @@ nav = [
   { "Troubleshooting" = "troubleshooting.md" },
 ]
 
-extra_css = ["stylesheets/landing.css", "stylesheets/extra.css"]
-extra_javascript = ["javascripts/reveal.js"]
+extra_css = ["stylesheets/landing.css", "stylesheets/extra.css", "stylesheets/figures.css"]
+extra_javascript = ["javascripts/reveal.js", "javascripts/figures.js"]
 
 # Zensical's default Markdown extensions, restated because naming any extension replaces the
 # whole list. The one change: the mermaid fence is drawn to inline SVG at build time by
