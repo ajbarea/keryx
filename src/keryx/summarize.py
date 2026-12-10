@@ -75,7 +75,8 @@ SPOKEN_MAX_CHARS = 320
 
 # Real replies run at most 0.32 tokens per character (40 replies, the longest 5325 characters,
 # the largest prompt 1879 tokens: eval/tally-density.txt), so at MAX_INPUT_CHARS they would still
-# fit NUM_CTX with NUM_PREDICT; text dense in IDs can overflow it (keryx#105).
+# fit NUM_CTX with NUM_PREDICT; text dense in IDs would overflow it, so model_input also caps by
+# a token estimate and spoken retries once on a measured overflow (keryx#105).
 NUM_CTX = 4096
 NUM_PREDICT = 96
 MAX_INPUT_CHARS = 5500
@@ -163,8 +164,7 @@ class OllamaClient:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 data = json.load(resp)
         except urllib.error.HTTPError as exc:
-            if exc.code != 400:
-                raise
+            # 400 on 0.35.0; any status whose body names an overflow counts, in case one relays it.
             with exc:
                 overflow = _overflow(exc.read().decode("utf-8", "replace"))
             if overflow is None:
@@ -201,6 +201,11 @@ class OllamaClient:
 
 def _framed(message: str) -> str:
     return f"Message to rewrite:\n<message>\n{message}\n</message>"
+
+
+def _shrunk(length: int, budget: int, tokens: int) -> int:
+    """A length below `length` scaled by `budget / tokens`, 2% under for the estimate's slack."""
+    return min(length - 1, max(1, int(length * budget / max(1, tokens) * 0.98)))
 
 
 def _estimate_tokens(text: str) -> int:
@@ -246,7 +251,7 @@ def model_input(
         if est <= max_tokens:
             return candidate
         # Scale from the produced length (word-boundary snapping can shorten it below `cap`).
-        cap = min(cap - 1, max(1, int(len(candidate) * max_tokens / est * 0.98)))
+        cap = max(1, min(cap - 1, _shrunk(len(candidate), max_tokens, est)))
         candidate = _slice_ends(cleaned, cap)
     return candidate
 
@@ -279,11 +284,8 @@ def spoken(
             # No count given: assume twice the context, so the retry halves the input.
             out, prompt_tokens = "", exc.prompt_tokens or 2 * NUM_CTX
         if prompt_tokens is not None and len(prompt_input) > 1:
-            input_tokens = max(1, prompt_tokens - OVERHEAD_TOKENS)
-            tighter_cap = min(
-                len(prompt_input) - 1,
-                max(1, int(len(prompt_input) * INPUT_TOKEN_BUDGET / input_tokens * 0.98)),
-            )
+            input_tokens = prompt_tokens - OVERHEAD_TOKENS
+            tighter_cap = _shrunk(len(prompt_input), INPUT_TOKEN_BUDGET, input_tokens)
             out = client.generate(
                 _framed(model_input(cleaned, max_chars=tighter_cap)),
                 SYSTEM_PROMPT,

@@ -227,8 +227,9 @@ def _unframe(prompt: str) -> str:
 
 
 def test_overflow_retries_once_with_a_proportional_cut(slow_ollama):
+    # 4077: a prompt Ollama 0.35.0 accepted with no room left to answer (2026-12-10).
     SlowOllama.load_seconds = 0.0
-    SlowOllama.prompt_eval_counts = [5242, 3800]
+    SlowOllama.prompt_eval_counts = [4077, 3800]
     SlowOllama.replies = ["Stale truncated summary.", "I fixed the parser."]
     reply = "I changed the parser in a few places. " * 200 + "Should the old name stay?"
     line, path = spoken(reply, OllamaClient("m", host=slow_ollama))
@@ -239,7 +240,7 @@ def test_overflow_retries_once_with_a_proportional_cut(slow_ollama):
     assert len(chats) == 2
     first_msg = _unframe(chats[0]["messages"][-1]["content"])
     second_msg = _unframe(chats[1]["messages"][-1]["content"])
-    expected_cap = int(len(first_msg) * INPUT_TOKEN_BUDGET / (5242 - OVERHEAD_TOKENS) * 0.98)
+    expected_cap = int(len(first_msg) * INPUT_TOKEN_BUDGET / (4077 - OVERHEAD_TOKENS) * 0.98)
     assert len(second_msg) <= expected_cap < len(first_msg)
     assert second_msg.startswith(reply[:4])
     assert second_msg.endswith(reply[-4:])
@@ -508,3 +509,10 @@ def test_prose_with_hyphens_and_paths_keeps_the_full_input_cap():
         "Counted twenty-one, twenty-two, then edited src/keryx/summarize.py and re-ran. " * 80
     )[:MAX_INPUT_CHARS]
     assert model_input(prose) == prose
+
+
+def test_an_overflow_relayed_under_another_status_still_retries(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    SlowOllama.errors = [(500, OVERFLOW_400)]
+    assert spoken(DENSE_REPLY, OllamaClient("m", host=slow_ollama))[1] == "model"
+    assert len(_chats()) == 2
