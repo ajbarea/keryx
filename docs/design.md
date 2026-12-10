@@ -227,8 +227,15 @@ unduck started a new player that restored it 3.1 s later. AJ confirmed the 25% l
 - **Context.** keryx asks for a 4096-token context and sends a longer reply's opening and close
   up to 5500 characters. Measured 11-23 with the round-4 prompt (`eval/tally-density.txt`): 40
   real replies run at most 0.32 tokens per character, the largest prompt 1879 tokens; a reply
-  dense in IDs runs 0.87 and overflows at the cap (keryx#105). A 2048 context would save
-  only 44 MiB of VRAM, while a server default of 32768 costs 600 MiB more.
+  dense in IDs runs 0.87 and overflows at 5500 characters (keryx#105, where Ollama 0.35.0
+  silently truncates past `num_ctx` and reports `prompt_eval_count` as `2051`). Prose replies
+  keep the 5500-character cap; denser text is trimmed by a local token estimate before the
+  first call. The chat request sends `"truncate": false`, so Ollama refuses an overflowing
+  prompt with a 400 that carries its token count instead of dropping the rules; on that 400,
+  or when `prompt_eval_count` reaches `num_ctx - num_predict`, `spoken` retries once with a
+  proportional cut. A 2048 context would save only 44 MiB of VRAM, while
+  6144 and 8192 measured 115 and 119 MiB more on `gemma3:4b` (and a 32768 server default
+  600 MiB more).
 - **Low memory.** When the model is not loaded and available RAM or free GPU memory is under
   `min_free_ram_mb` or `min_free_vram_mb`, the reply's opening is spoken instead of loading
   the model; a preload is skipped the same way. The log's "shortened" line and `keryx status`
