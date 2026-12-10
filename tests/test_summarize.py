@@ -287,8 +287,9 @@ def test_prose_with_numbers_keeps_the_full_input_cap():
     assert model_input(prose) == prose
 
 
-def test_tiny_max_chars_never_slices_the_whole_string():
-    assert len(model_input("hello world " * 50, max_chars=2)) <= 2
+@pytest.mark.parametrize("max_chars", range(1, 9))
+def test_tiny_max_chars_never_slices_the_whole_string(max_chars):
+    assert len(model_input("hello world " * 50, max_chars=max_chars)) <= max_chars
 
 
 def test_chat_and_warm_pin_the_context_window(slow_ollama):

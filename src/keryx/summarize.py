@@ -229,9 +229,9 @@ def _estimate_tokens(text: str) -> int:
 def _slice_ends(cleaned: str, max_chars: int) -> str:
     if len(cleaned) <= max_chars:
         return cleaned
-    if max_chars <= len(ELISION):
-        return cleaned[:max_chars]
     half = (max_chars - len(ELISION)) // 2
+    if half < 1:  # cleaned[-0:] would be the whole string
+        return cleaned[:max_chars]
     head = cleaned[:half].rsplit(" ", 1)[0]
     tail = cleaned[-half:].split(" ", 1)[-1]
     return f"{head}{ELISION}{tail}"
