@@ -14,10 +14,14 @@ from keryx.summarize import (
     DIRECT_MAX_CHARS,
     EXAMPLES,
     GENERATE_TIMEOUT,
+    HEADROOM_TOKENS,
+    INPUT_TOKEN_BUDGET,
     LOAD_TIMEOUT,
     MAX_INPUT_CHARS,
     NUM_CTX,
     NUM_PREDICT,
+    OVERHEAD_TOKENS,
+    ROOM_TOKENS,
     SPOKEN_MAX_CHARS,
     SYSTEM_PROMPT,
     OllamaClient,
@@ -30,15 +34,25 @@ from keryx.summarize import (
 
 
 class FakeClient:
-    def __init__(self, reply="I fixed it. Please review the PR.", exc=None):
+    def __init__(self, reply="I fixed it. Please review the PR.", exc=None, prompt_tokens=None):
         self.reply = reply
         self.exc = exc
+        self.prompt_tokens = (
+            list(prompt_tokens) if isinstance(prompt_tokens, list) else prompt_tokens
+        )
         self.prompts: list[str] = []
+        self.last_prompt_tokens: int | None = None
 
     def generate(self, prompt, system):
         self.prompts.append(prompt)
         if self.exc:
             raise self.exc
+        if isinstance(self.prompt_tokens, list):
+            self.last_prompt_tokens = self.prompt_tokens.pop(0) if self.prompt_tokens else None
+        elif callable(self.prompt_tokens):
+            self.last_prompt_tokens = self.prompt_tokens(prompt)
+        if isinstance(self.reply, list):
+            return self.reply.pop(0)
         return self.reply
 
 
@@ -89,6 +103,8 @@ class SlowOllama(BaseHTTPRequestHandler):
     chat_seconds: ClassVar[float] = 0.0
     requests: ClassVar[list[str]] = []
     bodies: ClassVar[list[dict]] = []
+    prompt_eval_counts: ClassVar[list[int]] = []
+    replies: ClassVar[list[str]] = []
 
     def do_POST(self):
         self.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
@@ -98,7 +114,10 @@ class SlowOllama(BaseHTTPRequestHandler):
             body = {"done": True}
         else:
             time.sleep(self.chat_seconds)
-            body = {"message": {"content": "I fixed the parser."}}
+            reply = self.replies.pop(0) if self.replies else "I fixed the parser."
+            body: dict = {"message": {"content": reply}}
+            if self.prompt_eval_counts:
+                body["prompt_eval_count"] = self.prompt_eval_counts.pop(0)
         data = json.dumps(body).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
@@ -120,6 +139,8 @@ class QuietServer(ThreadingHTTPServer):
 def slow_ollama():
     SlowOllama.requests = []
     SlowOllama.bodies = []
+    SlowOllama.prompt_eval_counts = []
+    SlowOllama.replies = []
     SlowOllama.chat_seconds = 0.0
     SlowOllama.load_seconds = 2.0
     server = QuietServer(("127.0.0.1", 0), SlowOllama)
@@ -157,16 +178,11 @@ def test_design_doc_states_the_timeouts_in_use():
     assert f"up to {MAX_INPUT_CHARS} characters" in design
 
 
-# Measured on gemma3:4b with eval/density.py (eval/tally-density.txt, 2026-11-23): the fixed
-# prompt overhead (Ollama prompt_eval_count of an empty framed reply, 469, plus one; 409 before
-# #70's rules), and tokens per character of 40 real replies and of a reply dense in IDs.
-OVERHEAD_TOKENS = 470
 # The prompt OVERHEAD_TOKENS was measured on: any edit to SYSTEM_PROMPT or EXAMPLES fails
 # here until OVERHEAD_TOKENS is re-measured and this updated with it.
 OVERHEAD_MEASURED_ON_SHA256 = "fbac5cb69292156a"
 REAL_TOKENS_PER_CHAR = 0.32
 ID_DENSE_TOKENS_PER_CHAR = 0.87
-HEADROOM_TOKENS = 32
 
 
 def test_the_overhead_was_measured_on_this_prompt():
@@ -176,19 +192,90 @@ def test_the_overhead_was_measured_on_this_prompt():
 
 
 @pytest.mark.parametrize(
-    "tokens_per_char",
+    ("tokens_per_char", "sample"),
     [
-        REAL_TOKENS_PER_CHAR,
-        pytest.param(
+        (REAL_TOKENS_PER_CHAR, "I changed the parser in a few places. " * 300),
+        (
             ID_DENSE_TOKENS_PER_CHAR,
-            marks=pytest.mark.xfail(strict=True, reason="keryx#105: ID-dense text overflows"),
+            "v1.23.456 12.3% #12345 a1b2c3d4e5 run 4532123456 " * 250,
         ),
     ],
     ids=["real-replies", "id-dense"],
 )
-def test_the_largest_prompt_keryx_can_send_fits_the_context_it_asks_for(tokens_per_char):
-    worst = OVERHEAD_TOKENS + tokens_per_char * MAX_INPUT_CHARS + NUM_PREDICT
+def test_the_largest_prompt_keryx_can_send_fits_the_context_it_asks_for(tokens_per_char, sample):
+    sent = model_input(sample)
+    worst = OVERHEAD_TOKENS + tokens_per_char * len(sent) + NUM_PREDICT
     assert worst <= NUM_CTX - HEADROOM_TOKENS
+    if tokens_per_char == REAL_TOKENS_PER_CHAR:
+        assert len(sent) > MAX_INPUT_CHARS - 50
+
+
+def _unframe(prompt: str) -> str:
+    return prompt.removeprefix("Message to rewrite:\n<message>\n").removesuffix("\n</message>")
+
+
+def test_overflow_retries_once_with_a_proportional_cut(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    SlowOllama.prompt_eval_counts = [5242, 3800]
+    SlowOllama.replies = ["Stale truncated summary.", "I fixed the parser."]
+    reply = "I changed the parser in a few places. " * 200 + "Should the old name stay?"
+    line, path = spoken(reply, OllamaClient("m", host=slow_ollama))
+    assert (line, path) == ("I fixed the parser.", "model")
+    chats = [
+        b for p, b in zip(SlowOllama.requests, SlowOllama.bodies, strict=True) if p == "/api/chat"
+    ]
+    assert len(chats) == 2
+    first_msg = _unframe(chats[0]["messages"][-1]["content"])
+    second_msg = _unframe(chats[1]["messages"][-1]["content"])
+    expected_cap = int(len(first_msg) * INPUT_TOKEN_BUDGET / (5242 - OVERHEAD_TOKENS) * 0.98)
+    assert len(second_msg) <= expected_cap < len(first_msg)
+    assert second_msg.startswith(reply[:4])
+    assert second_msg.endswith(reply[-4:])
+
+
+@pytest.mark.parametrize("prompt_tokens", [1879, ROOM_TOKENS - 1])
+def test_a_reply_that_fits_is_sent_exactly_once(prompt_tokens):
+    client = FakeClient(prompt_tokens=[prompt_tokens])
+    assert spoken(LONG, client) == ("I fixed it. Please review the PR.", "model")
+    assert len(client.prompts) == 1
+
+
+def test_overflow_retries_at_most_once_even_if_second_call_reaches_room():
+    client = FakeClient(
+        reply=["First.", "Second.", "Third."],
+        prompt_tokens=[ROOM_TOKENS, ROOM_TOKENS + 50, 1000],
+    )
+    reply = "I changed the parser in a few places. " * 200 + "Should the old name stay?"
+    assert spoken(reply, client) == ("Second.", "model")
+    assert len(client.prompts) == 2
+    assert len(_unframe(client.prompts[1])) < len(_unframe(client.prompts[0]))
+
+
+@pytest.mark.parametrize(
+    "dense",
+    [
+        "0123456789 " * 600,
+        "0 1 2 3 4 " * 600,
+        "a1b2c3d4e5 " * 600,
+        "αβγδεζηθικ " * 600,
+    ],
+    ids=["digits", "spaced-digits", "hex", "non-ascii"],
+)
+def test_dense_inputs_are_trimmed_before_reaching_the_model(dense):
+    sent = model_input(dense)
+    assert 0 < len(sent) < MAX_INPUT_CHARS - 500
+
+
+def test_prose_with_numbers_keeps_the_full_input_cap():
+    prose = ("Fixed bug #1234 in release v2.3.4 and ran all 118 tests in 4.2s. " * 90)[
+        :MAX_INPUT_CHARS
+    ]
+    assert len(prose) == MAX_INPUT_CHARS
+    assert model_input(prose) == prose
+
+
+def test_tiny_max_chars_never_slices_the_whole_string():
+    assert len(model_input("hello world " * 50, max_chars=2)) <= 2
 
 
 def test_chat_and_warm_pin_the_context_window(slow_ollama):
@@ -210,7 +297,7 @@ def test_a_huge_reply_is_capped_before_it_reaches_the_model(slow_ollama):
         b for p, b in zip(SlowOllama.requests, SlowOllama.bodies, strict=True) if p == "/api/chat"
     )
     sent = chat["messages"][-1]["content"]
-    message = sent.removeprefix("Message to rewrite:\n<message>\n").removesuffix("\n</message>")
+    message = _unframe(sent)
     assert 0 < len(message) <= MAX_INPUT_CHARS
 
 
