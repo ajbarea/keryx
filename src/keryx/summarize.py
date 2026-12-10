@@ -6,6 +6,7 @@ import http.client
 import json
 import math
 import re
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import Protocol
@@ -87,6 +88,32 @@ ROOM_TOKENS = NUM_CTX - NUM_PREDICT
 INPUT_TOKEN_BUDGET = ROOM_TOKENS - OVERHEAD_TOKENS - HEADROOM_TOKENS
 
 _PROSE_WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?[.,!?;:-]*")
+_PIECE = re.compile(r"[A-Za-z]+|\d|\S")
+# Ollama 0.12.6+ refuses a prompt over num_ctx with a 400 when `truncate` is false, instead of
+# silently dropping its start (which hides the overflow: prompt_eval_count then reads num_ctx/2).
+# llama-server's message carries the real count: "request (5232 tokens) exceeds the available
+# context size (4096 tokens)" with "n_prompt_tokens":5232; Ollama's own runner says "the prompt
+# is longer than the context length" with no count (checked on 0.35.0, 2026-12-10).
+_OVERFLOW_COUNT = re.compile(r"n_prompt_tokens\W*(\d+)|request \((\d+) tokens\) exceeds")
+_OVERFLOW_TEXT = ("exceed_context_size_error", "longer than the context length")
+
+
+class ContextOverflow(ValueError):
+    """Ollama refused the prompt as longer than NUM_CTX; `prompt_tokens` is its count, if given."""
+
+    def __init__(self, prompt_tokens: int | None, detail: str) -> None:
+        super().__init__(detail)
+        self.prompt_tokens = prompt_tokens
+
+
+def _overflow(detail: str) -> ContextOverflow | None:
+    """The ContextOverflow an Ollama 400 body describes, or None for any other error."""
+    match = _OVERFLOW_COUNT.search(detail)
+    if match:
+        return ContextOverflow(int(match.group(1) or match.group(2)), detail)
+    if any(text in detail for text in _OVERFLOW_TEXT):
+        return ContextOverflow(None, detail)
+    return None
 
 
 class Generator(Protocol):
@@ -124,6 +151,7 @@ class OllamaClient:
             "stream": False,
             "think": False,
             "keep_alive": ollama_keep_alive(self.keep_alive),
+            "truncate": False,
             "options": {"temperature": 0.2, "num_predict": NUM_PREDICT, "num_ctx": NUM_CTX},
         }
         req = urllib.request.Request(
@@ -131,8 +159,18 @@ class OllamaClient:
             data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            data = json.load(resp)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.load(resp)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 400:
+                raise
+            with exc:
+                overflow = _overflow(exc.read().decode("utf-8", "replace"))
+            if overflow is None:
+                raise
+            self.last_prompt_tokens = overflow.prompt_tokens
+            raise overflow from exc
         count = data.get("prompt_eval_count")
         if isinstance(count, int) and not isinstance(count, bool):
             self.last_prompt_tokens = count
@@ -166,13 +204,20 @@ def _framed(message: str) -> str:
 
 
 def _estimate_tokens(text: str) -> int:
-    """Conservative Gemma-3 token count: prose stays near 0.4/char; dense words use UTF-8 bytes."""
+    """Conservative Gemma-3 token count: prose words near 0.4/char; any other word is split into
+    letter runs (0.4/char), single digits and symbols (a token each, UTF-8 bytes beyond ASCII), so
+    `twenty-one` or a file path costs near its real count while an ID costs one per character."""
     total = 0.0
     for word in text.split():
         if _PROSE_WORD.fullmatch(word):
             total += max(1.0, 0.4 * (len(word) + 1))
-        else:
-            total += len(word.encode("utf-8")) + 1
+            continue
+        total += 1
+        for piece in _PIECE.findall(word):
+            if piece.isascii() and piece.isalpha():
+                total += max(1.0, 0.4 * len(piece))
+            else:
+                total += len(piece.encode("utf-8"))
     return math.ceil(total)
 
 
@@ -221,14 +266,19 @@ def spoken(
         return opening, f"trimmed: {reason}"
     prompt_input = model_input(cleaned)
     try:
-        out = client.generate(_framed(prompt_input), SYSTEM_PROMPT)
-        prompt_tokens = getattr(client, "last_prompt_tokens", None)
-        if (
-            isinstance(prompt_tokens, int)
-            and not isinstance(prompt_tokens, bool)
-            and prompt_tokens >= ROOM_TOKENS
-            and len(prompt_input) > 1
-        ):
+        try:
+            out = client.generate(_framed(prompt_input), SYSTEM_PROMPT)
+            prompt_tokens = getattr(client, "last_prompt_tokens", None)
+            if not (
+                isinstance(prompt_tokens, int)
+                and not isinstance(prompt_tokens, bool)
+                and prompt_tokens >= ROOM_TOKENS
+            ):
+                prompt_tokens = None
+        except ContextOverflow as exc:
+            # No count given: assume twice the context, so the retry halves the input.
+            out, prompt_tokens = "", exc.prompt_tokens or 2 * NUM_CTX
+        if prompt_tokens is not None and len(prompt_input) > 1:
             input_tokens = max(1, prompt_tokens - OVERHEAD_TOKENS)
             tighter_cap = min(
                 len(prompt_input) - 1,

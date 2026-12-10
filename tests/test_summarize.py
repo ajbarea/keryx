@@ -24,6 +24,7 @@ from keryx.summarize import (
     ROOM_TOKENS,
     SPOKEN_MAX_CHARS,
     SYSTEM_PROMPT,
+    ContextOverflow,
     OllamaClient,
     _framed,
     model_input,
@@ -105,6 +106,8 @@ class SlowOllama(BaseHTTPRequestHandler):
     bodies: ClassVar[list[dict]] = []
     prompt_eval_counts: ClassVar[list[int]] = []
     replies: ClassVar[list[str]] = []
+    # (status, body) answers for /api/chat, used before `replies`: Ollama's real error replies.
+    errors: ClassVar[list[tuple[int, str]]] = []
 
     def do_POST(self):
         self.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
@@ -112,6 +115,14 @@ class SlowOllama(BaseHTTPRequestHandler):
         if self.path == "/api/generate":
             time.sleep(self.load_seconds)
             body = {"done": True}
+        elif self.errors:
+            status, text = self.errors.pop(0)
+            data = text.encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         else:
             time.sleep(self.chat_seconds)
             reply = self.replies.pop(0) if self.replies else "I fixed the parser."
@@ -141,6 +152,7 @@ def slow_ollama():
     SlowOllama.bodies = []
     SlowOllama.prompt_eval_counts = []
     SlowOllama.replies = []
+    SlowOllama.errors = []
     SlowOllama.chat_seconds = 0.0
     SlowOllama.load_seconds = 2.0
     server = QuietServer(("127.0.0.1", 0), SlowOllama)
@@ -387,3 +399,112 @@ def test_spoken_line_applies_the_gate():
     client = FakeClient()
     assert spoken_line(LONG, client, gate=lambda: "low").startswith("I changed the parser.")
     assert client.prompts == []
+
+
+# Ollama 0.35.0's replies to a gemma3:4b prompt over num_ctx=4096 with "truncate": false, verbatim
+# (2026-12-10): llama-server's carries the count, Ollama's own runner's does not.
+OVERFLOW_400 = (
+    '{"error":"{\\"error\\":{\\"code\\":400,\\"message\\":\\"request (4913 tokens) exceeds the '
+    'available context size (4096 tokens), try increasing it\\",\\"type\\":\\"exceed_context_size'
+    '_error\\",\\"n_prompt_tokens\\":4913,\\"n_ctx\\":4096}}"}'
+)
+LONGER_400 = (
+    '{"error":"the prompt is longer than the context length currently available to the model; '
+    "shorten the prompt, adjust the context length in settings, or use a model with a longer "
+    'context length"}'
+)
+DENSE_REPLY = "I changed the parser in a few places. " * 200 + "Should the old name stay?"
+
+
+def _chats():
+    return [
+        _unframe(b["messages"][-1]["content"])
+        for p, b in zip(SlowOllama.requests, SlowOllama.bodies, strict=True)
+        if p == "/api/chat"
+    ]
+
+
+def test_chat_asks_ollama_to_refuse_rather_than_truncate(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    OllamaClient("m", host=slow_ollama).generate("hi", "sys")
+    chat = SlowOllama.bodies[SlowOllama.requests.index("/api/chat")]
+    assert chat["truncate"] is False
+    assert "truncate" not in chat["options"]
+
+
+def test_a_refused_prompt_raises_its_token_count(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    SlowOllama.errors = [(400, OVERFLOW_400)]
+    client = OllamaClient("m", host=slow_ollama)
+    with pytest.raises(ContextOverflow) as caught:
+        client.generate("hi", "sys")
+    assert caught.value.prompt_tokens == 4913
+    assert client.last_prompt_tokens == 4913
+
+
+@pytest.mark.parametrize(
+    ("error", "tokens"), [(OVERFLOW_400, 4913), (LONGER_400, 2 * NUM_CTX)], ids=["count", "none"]
+)
+def test_a_refused_prompt_is_cut_and_sent_once_more(slow_ollama, error, tokens):
+    SlowOllama.load_seconds = 0.0
+    SlowOllama.errors = [(400, error)]
+    line, path = spoken(DENSE_REPLY, OllamaClient("m", host=slow_ollama))
+    assert (line, path) == ("I fixed the parser.", "model")
+    first, second = _chats()
+    cap = int(len(first) * INPUT_TOKEN_BUDGET / (tokens - OVERHEAD_TOKENS) * 0.98)
+    assert len(second) <= cap < len(first)
+    assert second.startswith(DENSE_REPLY[:4])
+    assert second.endswith(DENSE_REPLY[-4:])
+
+
+def test_a_prompt_refused_twice_falls_back_after_one_retry(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    SlowOllama.errors = [(400, OVERFLOW_400), (400, OVERFLOW_400), (400, OVERFLOW_400)]
+    line, path = spoken(DENSE_REPLY, OllamaClient("m", host=slow_ollama))
+    assert (line, path) == (spoken(DENSE_REPLY, None)[0], "fallback")
+    assert len(_chats()) == 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [(400, '{"error":"invalid options"}'), (404, '{"error":"model \\"m\\" not found"}')],
+    ids=["other-400", "404"],
+)
+def test_any_other_ollama_error_falls_back_without_a_retry(slow_ollama, error):
+    SlowOllama.load_seconds = 0.0
+    SlowOllama.errors = [error]
+    assert spoken(DENSE_REPLY, OllamaClient("m", host=slow_ollama))[1] == "fallback"
+    assert len(_chats()) == 1
+
+
+class FailsOnRetry(FakeClient):
+    """Overflows on the first call (by count or by refusal), then times out."""
+
+    def __init__(self, first: int | Exception):
+        super().__init__()
+        self.first = first
+
+    def generate(self, prompt, system):
+        self.prompts.append(prompt)
+        if len(self.prompts) > 1:
+            raise TimeoutError("timed out")
+        if isinstance(self.first, Exception):
+            raise self.first
+        self.last_prompt_tokens = self.first
+        return "Stale."
+
+
+@pytest.mark.parametrize("first", [ROOM_TOKENS, ContextOverflow(4913, "x")], ids=["count", "400"])
+def test_a_retry_that_times_out_falls_back_like_the_first_call(first):
+    client = FailsOnRetry(first)
+    line, path = spoken(DENSE_REPLY, client)
+    assert (line, path) == (spoken(DENSE_REPLY, None)[0], "fallback")
+    assert len(client.prompts) == 2
+
+
+def test_prose_with_hyphens_and_paths_keeps_the_full_input_cap():
+    # A real 7912-character reply (counting aloud) was cut to 5119 characters at 1561 tokens.
+    prose = (
+        "Counted twenty-one, twenty-two, then edited src/keryx/summarize.py and re-ran. " * 80
+    )[:MAX_INPUT_CHARS]
+    assert model_input(prose) == prose

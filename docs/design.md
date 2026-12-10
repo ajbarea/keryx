@@ -230,8 +230,10 @@ unduck started a new player that restored it 3.1 s later. AJ confirmed the 25% l
   dense in IDs runs 0.87 and overflows at 5500 characters (keryx#105, where Ollama 0.35.0
   silently truncates past `num_ctx` and reports `prompt_eval_count` as `2051`). Prose replies
   keep the 5500-character cap; denser text is trimmed by a local token estimate before the
-  first call, and `spoken` retries once with a proportional cut if `prompt_eval_count` still
-  reaches `num_ctx - num_predict`. A 2048 context would save only 44 MiB of VRAM, while
+  first call. The chat request sends `"truncate": false`, so Ollama refuses an overflowing
+  prompt with a 400 that carries its token count instead of dropping the rules; on that 400,
+  or when `prompt_eval_count` reaches `num_ctx - num_predict`, `spoken` retries once with a
+  proportional cut. A 2048 context would save only 44 MiB of VRAM, while
   6144 and 8192 measured 115 and 119 MiB more on `gemma3:4b` (and a 32768 server default
   600 MiB more).
 - **Low memory.** When the model is not loaded and available RAM or free GPU memory is under
