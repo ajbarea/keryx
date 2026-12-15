@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
+import re
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import Protocol
@@ -72,11 +75,46 @@ SPOKEN_MAX_CHARS = 320
 
 # Real replies run at most 0.32 tokens per character (40 replies, the longest 5325 characters,
 # the largest prompt 1879 tokens: eval/tally-density.txt), so at MAX_INPUT_CHARS they would still
-# fit NUM_CTX with NUM_PREDICT; text dense in IDs can overflow it (keryx#105).
+# fit NUM_CTX with NUM_PREDICT; text dense in IDs would overflow it, so model_input also caps by
+# a token estimate and spoken retries once on a measured overflow (keryx#105).
 NUM_CTX = 4096
 NUM_PREDICT = 96
 MAX_INPUT_CHARS = 5500
 ELISION = " … "
+# Measured on gemma3:4b with eval/density.py (eval/tally-density.txt, 2026-11-23): empty framed
+# prompt is 469 tokens (+1 margin); HEADROOM_TOKENS keeps prompt + output clear of NUM_CTX.
+OVERHEAD_TOKENS = 470
+HEADROOM_TOKENS = 32
+ROOM_TOKENS = NUM_CTX - NUM_PREDICT
+INPUT_TOKEN_BUDGET = ROOM_TOKENS - OVERHEAD_TOKENS - HEADROOM_TOKENS
+
+_PROSE_WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?[.,!?;:-]*")
+_PIECE = re.compile(r"[A-Za-z]+|\d|\S")
+# Ollama 0.12.6+ refuses a prompt over num_ctx with a 400 when `truncate` is false, instead of
+# silently dropping its start (which hides the overflow: prompt_eval_count then reads num_ctx/2).
+# llama-server's message carries the real count: "request (5232 tokens) exceeds the available
+# context size (4096 tokens)" with "n_prompt_tokens":5232; Ollama's own runner says "the prompt
+# is longer than the context length" with no count (checked on 0.35.0, 2026-12-10).
+_OVERFLOW_COUNT = re.compile(r"n_prompt_tokens\W*(\d+)|request \((\d+) tokens\) exceeds")
+_OVERFLOW_TEXT = ("exceed_context_size_error", "longer than the context length")
+
+
+class ContextOverflow(ValueError):
+    """Ollama refused the prompt as longer than NUM_CTX; `prompt_tokens` is its count, if given."""
+
+    def __init__(self, prompt_tokens: int | None, detail: str) -> None:
+        super().__init__(detail)
+        self.prompt_tokens = prompt_tokens
+
+
+def _overflow(detail: str) -> ContextOverflow | None:
+    """The ContextOverflow an Ollama 400 body describes, or None for any other error."""
+    match = _OVERFLOW_COUNT.search(detail)
+    if match:
+        return ContextOverflow(int(match.group(1) or match.group(2)), detail)
+    if any(text in detail for text in _OVERFLOW_TEXT):
+        return ContextOverflow(None, detail)
+    return None
 
 
 class Generator(Protocol):
@@ -97,8 +135,10 @@ class OllamaClient:
         self.timeout = timeout
         self.load_timeout = load_timeout
         self.keep_alive = keep_alive
+        self.last_prompt_tokens: int | None = None
 
     def generate(self, prompt: str, system: str) -> str:
+        self.last_prompt_tokens = None
         # Load first under the long timeout; `timeout` then bounds generation alone.
         self.warm()
         messages = [{"role": "system", "content": system}]
@@ -112,6 +152,7 @@ class OllamaClient:
             "stream": False,
             "think": False,
             "keep_alive": ollama_keep_alive(self.keep_alive),
+            "truncate": False,
             "options": {"temperature": 0.2, "num_predict": NUM_PREDICT, "num_ctx": NUM_CTX},
         }
         req = urllib.request.Request(
@@ -119,8 +160,21 @@ class OllamaClient:
             data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            return json.load(resp)["message"]["content"]
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.load(resp)
+        except urllib.error.HTTPError as exc:
+            # 400 on 0.35.0; any status whose body names an overflow counts, in case one relays it.
+            with exc:
+                overflow = _overflow(exc.read().decode("utf-8", "replace"))
+            if overflow is None:
+                raise
+            self.last_prompt_tokens = overflow.prompt_tokens
+            raise overflow from exc
+        count = data.get("prompt_eval_count")
+        if isinstance(count, int) and not isinstance(count, bool):
+            self.last_prompt_tokens = count
+        return data["message"]["content"]
 
     def warm(self) -> None:
         """Load the model now (an empty generate) so the next reply skips the cold load."""
@@ -149,15 +203,57 @@ def _framed(message: str) -> str:
     return f"Message to rewrite:\n<message>\n{message}\n</message>"
 
 
-def model_input(cleaned: str) -> str:
-    """`cleaned` whole when it fits MAX_INPUT_CHARS, else its opening and its close, where a
-    question to the developer usually sits."""
-    if len(cleaned) <= MAX_INPUT_CHARS:
+def _shrunk(length: int, budget: int, tokens: int) -> int:
+    """A length below `length` scaled by `budget / tokens`, 2% under for the estimate's slack."""
+    return min(length - 1, max(1, int(length * budget / max(1, tokens) * 0.98)))
+
+
+def _estimate_tokens(text: str) -> int:
+    """Conservative Gemma-3 token count: prose words near 0.4/char; any other word is split into
+    letter runs (0.4/char), single digits and symbols (a token each, UTF-8 bytes beyond ASCII), so
+    `twenty-one` or a file path costs near its real count while an ID costs one per character."""
+    total = 0.0
+    for word in text.split():
+        if _PROSE_WORD.fullmatch(word):
+            total += max(1.0, 0.4 * (len(word) + 1))
+            continue
+        total += 1
+        for piece in _PIECE.findall(word):
+            if piece.isascii() and piece.isalpha():
+                total += max(1.0, 0.4 * len(piece))
+            else:
+                total += len(piece.encode("utf-8"))
+    return math.ceil(total)
+
+
+def _slice_ends(cleaned: str, max_chars: int) -> str:
+    if len(cleaned) <= max_chars:
         return cleaned
-    half = (MAX_INPUT_CHARS - len(ELISION)) // 2
+    half = (max_chars - len(ELISION)) // 2
+    if half < 1:  # cleaned[-0:] would be the whole string
+        return cleaned[:max_chars]
     head = cleaned[:half].rsplit(" ", 1)[0]
     tail = cleaned[-half:].split(" ", 1)[-1]
     return f"{head}{ELISION}{tail}"
+
+
+def model_input(
+    cleaned: str,
+    max_chars: int = MAX_INPUT_CHARS,
+    max_tokens: int = INPUT_TOKEN_BUDGET,
+) -> str:
+    """`cleaned` whole when it fits `max_chars` and `max_tokens`, else its opening and its close,
+    where a question to the developer usually sits."""
+    cap = max_chars
+    candidate = _slice_ends(cleaned, cap)
+    while cap > 1:
+        est = _estimate_tokens(candidate)
+        if est <= max_tokens:
+            return candidate
+        # Scale from the produced length (word-boundary snapping can shorten it below `cap`).
+        cap = max(1, min(cap - 1, _shrunk(len(candidate), max_tokens, est)))
+        candidate = _slice_ends(cleaned, cap)
+    return candidate
 
 
 def spoken(
@@ -173,8 +269,27 @@ def spoken(
     reason = gate() if gate else None
     if reason:
         return opening, f"trimmed: {reason}"
+    prompt_input = model_input(cleaned)
     try:
-        out = client.generate(_framed(model_input(cleaned)), SYSTEM_PROMPT)
+        try:
+            out = client.generate(_framed(prompt_input), SYSTEM_PROMPT)
+            prompt_tokens = getattr(client, "last_prompt_tokens", None)
+            if not (
+                isinstance(prompt_tokens, int)
+                and not isinstance(prompt_tokens, bool)
+                and prompt_tokens >= ROOM_TOKENS
+            ):
+                prompt_tokens = None
+        except ContextOverflow as exc:
+            # No count given: assume twice the context, so the retry halves the input.
+            out, prompt_tokens = "", exc.prompt_tokens or 2 * NUM_CTX
+        if prompt_tokens is not None and len(prompt_input) > 1:
+            input_tokens = prompt_tokens - OVERHEAD_TOKENS
+            tighter_cap = _shrunk(len(prompt_input), INPUT_TOKEN_BUDGET, input_tokens)
+            out = client.generate(
+                _framed(model_input(cleaned, max_chars=tighter_cap)),
+                SYSTEM_PROMPT,
+            )
     except (OSError, http.client.HTTPException, KeyError, ValueError, TypeError):
         return opening, "fallback"
     line = first_sentences(clean_for_speech(out).strip("\"' "), SPOKEN_MAX_CHARS)
