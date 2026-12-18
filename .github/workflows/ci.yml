@@ -33,12 +33,13 @@ jobs:
       # python-version sets UV_PYTHON, which beats .python-version; setup-python would not.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.14.0"
           enable-cache: true
           python-version: ${{ matrix.python-version }}
           prune-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       # No `cuda` extra: the suite never loads Kokoro, and the extra is ~2 GB.
-      - run: uv sync --frozen
+      - run: uv sync --locked
       - run: make lint
       - run: make test
 
