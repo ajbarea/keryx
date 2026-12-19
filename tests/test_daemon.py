@@ -230,7 +230,7 @@ def test_warm_from_a_newer_version_retires_the_daemon_without_warming():
     sp = FakeSpeaker()
     reply = handle({"op": "warm", "version": "999.0.0"}, sp, warmed.set)
     assert reply["quit"] is True
-    assert sp.stopped
+    assert sp.stopped == [None]
     assert not warmed.wait(0.1)
 
 
@@ -314,14 +314,16 @@ def start_daemon(sock, idle_exit):
     )
     t.start()
     # The socket file appears at bind(), before listen(): wait for a reply, not the file.
-    deadline = time.time() + 3
+    deadline = time.monotonic() + 3
+    last: object = "no reply"
     while True:
         try:
-            if client.send({"op": "ping"}, sock)["ok"]:
+            last = client.send({"op": "ping"}, sock)
+            if last["ok"]:
                 return sp, t
-        except OSError:
-            pass
-        assert time.time() < deadline
+        except OSError as exc:
+            last = exc
+        assert time.monotonic() < deadline, f"test daemon never answered a ping: {last!r}"
         time.sleep(0.01)
 
 
@@ -385,7 +387,7 @@ def test_quit_stops_speech_and_exits(tmp_path):
     t.join(2)
     assert not t.is_alive()
     assert not sock.exists()
-    assert sp.stopped
+    assert sp.stopped == [None, None]  # the quit op, then the exit cleanup
     assert sp.closed
 
 
