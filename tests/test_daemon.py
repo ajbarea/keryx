@@ -303,21 +303,34 @@ def test_request_summary_omits_text():
     assert request_summary(None) == "bad request"
 
 
-@pytest.fixture
-def running(tmp_path):
-    sock = tmp_path / "k.sock"
+def start_daemon(sock, idle_exit):
+    """Serve on sock in a thread; return once the daemon answers a ping."""
     sp = FakeSpeaker()
     t = threading.Thread(
         target=serve,
         args=(Config(), sock),
-        kwargs={"speaker": sp, "idle_exit": 0.2, "poll": 0.05},
+        kwargs={"speaker": sp, "idle_exit": idle_exit, "poll": 0.05},
         daemon=True,
     )
     t.start()
-    deadline = time.time() + 3
-    while not sock.exists():
-        assert time.time() < deadline
+    # The socket file appears at bind(), before listen(): wait for a reply, not the file.
+    deadline = time.monotonic() + 3
+    last: object = "no reply"
+    while True:
+        try:
+            last = client.send({"op": "ping"}, sock)
+            if last["ok"]:
+                return sp, t
+        except OSError as exc:
+            last = exc
+        assert time.monotonic() < deadline, f"test daemon never answered a ping: {last!r}"
         time.sleep(0.01)
+
+
+@pytest.fixture
+def running(tmp_path):
+    sock = tmp_path / "k.sock"
+    sp, t = start_daemon(sock, idle_exit=1.0)
     return sock, sp, t
 
 
@@ -367,24 +380,15 @@ def test_second_daemon_on_the_same_socket_exits_without_stealing_it(running):
 
 def test_quit_stops_speech_and_exits(tmp_path):
     sock = tmp_path / "q.sock"
-    sp = FakeSpeaker()
-    t = threading.Thread(
-        target=serve,
-        args=(Config(), sock),
-        kwargs={"speaker": sp, "idle_exit": 3600, "poll": 0.05},
-        daemon=True,
-    )
-    t.start()
-    deadline = time.time() + 3
-    while not sock.exists():
-        assert time.time() < deadline
-        time.sleep(0.01)
+    sp, t = start_daemon(sock, idle_exit=3600)
     time.sleep(0.2)
     assert t.is_alive()
     assert client.send({"op": "quit"}, sock)["quit"] is True
     t.join(2)
     assert not t.is_alive()
     assert not sock.exists()
+    assert sp.stopped == [None, None]  # the quit op, then the exit cleanup
+    assert sp.closed
 
 
 def test_exit_cleanup_deletes_only_keryx_slot_files(tmp_path, monkeypatch):
