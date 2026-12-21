@@ -81,7 +81,9 @@ sets a pronunciation from the shell, `keryx pronounce` lists them, and `keryx pr
 forgets one; they are kept in `~/.config/keryx/pronounce.json`. A saying between slashes is
 phonemes, for sounds English spelling cannot reach: `keryx pronounce techne /tˈexni/`.
 
-Each terminal speaks in its own voice, through `/clear` and resume too. A repo keeps its
+Each terminal speaks in its own voice, through `/clear` and resume too. With
+[klepsydra](https://github.com/ajbarea/klepsydra), each session speaks in the face its card
+wears. A repo keeps its
 voice across restarts, a second terminal open in the same repo borrows another, and
 once every single voice is held new terminals get blends of two. `keryx voice` plays a sample in
 each voice and lets you pick one (or `keryx voice bella` to set it directly); it also offers a few
@@ -108,7 +110,7 @@ the next reply plays once a device is back.
 | `voice` | `af_heart` | Any [Kokoro voice](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md); the first voice handed out |
 | `distinct_voices` | `true` | Give each terminal its own voice; `false` speaks every terminal in `voice` |
 | `speak_only` | `[]` | Only these sessions speak: session ids, or files (an absolute or `~` path) listing one id a line (text after a `#` is a comment), read at every hook event, so editing the file takes effect at once. A session id changes on `/clear`, so a file the caller keeps current (such as an orchestrator's session record) outlasts a raw id. Every other session's hook stops before the daemon, so it costs nothing. A file that cannot be read, is not a regular file, or is over 64 KiB names nobody. `[]`: every session speaks. Set it with `keryx speak-only` |
-| `reserved_voices` | `[]` | Voices handed to a session only when it asks with `KERYX_VOICE`: never from the rotation, a repo's home voice, or to a line with no terminal. A blend that includes one counts as reserved, a session already holding one gives it up, and `keryx voice` refuses one. Names as `keryx voice` takes them (`michael` or `am_michael`). For an orchestrator's voice, so no worker sounds like it. Set it with `keryx reserve` |
+| `reserved_voices` | `[]` | Voices handed to a session only when it asks with `KERYX_VOICE` or klepsydra gave it that face: never from the rotation, a repo's home voice, or to a line with no terminal. A blend that includes one counts as reserved, a session already holding one gives it up, and `keryx voice` refuses one. Names as `keryx voice` takes them (`michael` or `am_michael`). For an orchestrator's voice, so no worker sounds like it. Set it with `keryx reserve` |
 | `speed` | `1.0` | Speaking rate |
 | `loudness` | `-16.0` | Loudness (LUFS) every sentence is brought to before it plays |
 | `volume` | `100` | Speech volume (`0` to `100`, applied on a -40 dB to 0 dB curve after loudness normalization; `0` mutes). Read as each sentence is synthesized, so a change reaches the speech within the few sentences already queued. In the file, out-of-range numbers clamp to `0` or `100` and a float rounds. Set it with `keryx volume` |

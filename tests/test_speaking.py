@@ -10,7 +10,7 @@ import pytest
 
 from keryx import speaking
 from keryx.speaker import Speaker, Utterance
-from keryx.speaking import SpeakingSignal, claude_of, envelope, fleet_dir
+from keryx.speaking import RECORD_MAX, SpeakingSignal, claude_of, envelope, face_of, fleet_dir
 
 RATE = 24000
 
@@ -343,3 +343,62 @@ def test_an_envelope_failure_does_not_drop_the_clip(tmp_path, monkeypatch):
         wait_for(player.started.is_set)
     finally:
         sp.close()
+
+
+SESSION = "3f1c0a52-7b1e-4c0e-9a55-2f6f0d1d7a10"
+
+
+def test_a_sessions_face_is_read_from_its_own_record(tmp_path):
+    assert face_of(None, SESSION) is None
+    assert face_of(tmp_path / "none", SESSION) is None
+    assert face_of(tmp_path, SESSION) is None
+    record = tmp_path / f"{SESSION}.json"
+    record.write_text('{"v": 1, "face": "bm_george"}')
+    assert face_of(tmp_path, SESSION) == "bm_george"
+    record.write_text('{"v": 1, "face": "af_nova"}')
+    assert face_of(tmp_path, SESSION) == "af_nova", "read afresh each time"
+    (tmp_path / "x.json").write_text('{"face": "bm_george"}')
+    for bad in ("", "x", "../x", f"../{tmp_path.name}/{SESSION}", SESSION + "/", SESSION[:-1]):
+        assert face_of(tmp_path, bad) is None, bad
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "not json",
+        "[]",
+        "null",
+        "[" * 100_000,
+        "{}",
+        '{"face": null}',
+        '{"face": 7}',
+        '{"face": ["bm_george"]}',
+        '{"face": ""}',
+        '{"face": "BM_GEORGE"}',
+        '{"face": "af_bella(0.5)+af_nova(0.5)"}',
+        '{"voice": "bm_george"}',
+        '{"face": "bm_george", "x": "' + "x" * RECORD_MAX + '"}',
+    ],
+)
+def test_a_record_with_no_plain_face_has_none(tmp_path, text):
+    (tmp_path / f"{SESSION}.json").write_text(text)
+    assert face_of(tmp_path, SESSION) is None
+
+
+def test_only_a_regular_file_is_a_record_and_a_fifo_never_blocks(tmp_path):
+    record = tmp_path / f"{SESSION}.json"
+    os.mkfifo(record)
+    assert face_of(tmp_path, SESSION) is None
+    writer = os.open(record, os.O_RDWR)  # held open by a writer, a read would return None
+    try:
+        assert face_of(tmp_path, SESSION) is None
+    finally:
+        os.close(writer)
+    record.unlink()
+    record.mkdir()
+    assert face_of(tmp_path, SESSION) is None
+    record.rmdir()
+    (tmp_path / "real").write_text('{"face": "bm_george"}')
+    record.symlink_to(tmp_path / "real")
+    assert face_of(tmp_path, SESSION) is None

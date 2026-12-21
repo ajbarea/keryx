@@ -1004,3 +1004,87 @@ def test_a_repo_homed_in_a_reserved_voice_takes_a_new_home(tmp_path):
     b = VoiceBook(path, clock=Clock(), active_seconds=60, reserved=("am_michael",))
     got = b.assign("w1", "ajsoftworks")
     assert b._home["ajsoftworks"][0] == b._index[got.label()]
+
+
+def test_a_session_speaks_in_its_face_and_a_clear_moves_the_voice_with_it(tmp_path):
+    b = VoiceBook(tmp_path / "v.json", clock=Clock(), alive=lambda _h: True, reserved=["emma"])
+    home = b.assign("9:1", "repo")
+    assert b.assign("9:1", "repo", face="bm_george") == VoiceSpec(("bm_george",))
+    assert b.assign("9:1", "repo", face="af_nova") == VoiceSpec(("af_nova",)), "the next session's"
+    # It outranks KERYX_VOICE, keryx's reserve and another terminal's hold.
+    named = b.assign("9:2", "repo", requested="am_puck", face="af_nova")
+    assert named == VoiceSpec(("af_nova",))
+    assert b.assign("9:3", "repo", face="bf_emma") == VoiceSpec(("bf_emma",))
+    # The repo's home voice is still the one it had.
+    assert b.assign("9:4", "repo") == home
+    # A face keryx has no voice for, or none: as without klepsydra.
+    assert b.assign("9:4", "repo", face="zz_nope") == home
+    assert b.assign("9:4", "repo", face=None) == home
+    # No terminal to hold it for: a script's line is no session's.
+    assert b.assign("", "repo", face="bm_george") != VoiceSpec(("bm_george",))
+
+
+def test_the_users_own_pick_outranks_the_face_until_its_terminal_ends(tmp_path):
+    clock, path, running = Clock(), tmp_path / "v.json", {"9:1"}
+
+    def book():
+        return VoiceBook(path, clock=clock, alive=lambda h: h in running)
+
+    b = book()
+    b.assign("9:1", "repo", face="bm_george")
+    assert b.pin("9:1", "af_bella")
+    for each in (b, book()):  # the pick is kept across a daemon restart
+        assert each.assign("9:1", "repo", face="bm_george") == VoiceSpec(("af_bella",))
+    running.clear()
+    b.assign("9:2", "repo")
+    running.add("9:1")  # the terminal ended, so its pick did
+    for each in (b, book()):
+        assert each.assign("9:1", "repo", face="bm_george") == VoiceSpec(("bm_george",))
+
+
+def test_a_pick_given_up_as_reserved_lets_the_face_back_in(tmp_path):
+    clock, path = Clock(), tmp_path / "v.json"
+    b = VoiceBook(path, clock=clock, alive=lambda _h: True)
+    assert b.pin("9:1", "af_bella")
+    # keryx reserve af_bella, then a restart: the pick is given up, and with it the pick's rank.
+    b = VoiceBook(path, clock=clock, alive=lambda _h: True, reserved=["af_bella"])
+    assert b.assign("9:1", "repo", face="bm_george") == VoiceSpec(("bm_george",))
+
+
+def test_a_reserved_face_is_not_written_down_on_every_call(tmp_path):
+    clock, path = Clock(), tmp_path / "v.json"
+    b = VoiceBook(path, clock=clock, alive=lambda _h: True, reserved=["am_michael"])
+    assert b.assign("9:1", "repo", face="am_michael") == VoiceSpec(("am_michael",))
+    path.unlink()
+    clock.now += 1
+    assert b.assign("9:1", "repo", face="am_michael") == VoiceSpec(("am_michael",))
+    assert not path.exists()
+
+
+def test_a_reserved_pick_asked_for_by_name_outranks_the_face(tmp_path):
+    clock, path = Clock(), tmp_path / "v.json"
+    assert VoiceBook(path, clock=clock, alive=lambda _h: True).pin("9:1", "af_bella")
+    b = VoiceBook(path, clock=clock, alive=lambda _h: True, reserved=["af_bella"])
+    got = b.assign("9:1", "repo", requested="af_bella", face="bm_george")
+    assert got == VoiceSpec(("af_bella",))
+
+
+def test_the_face_a_terminal_holds_outlasts_a_restart(tmp_path):
+    clock, path = Clock(), tmp_path / "v.json"
+    b = VoiceBook(path, clock=clock, alive=lambda _h: True)
+    b.assign("9:1", "repo")  # saved; a move a second later is saved at once too
+    clock.now += 1
+    b.assign("9:1", "repo", face="bm_george")
+    again = VoiceBook(path, clock=clock, alive=lambda _h: True)
+    assert again.assign("9:1", "repo") == VoiceSpec(("bm_george",))
+
+
+@pytest.mark.parametrize("picked", [None, 7, "9:1", {"9:1": 1}, [["9:1"], 7], ["gone"]])
+def test_a_voices_file_with_no_readable_picks_has_none(tmp_path, picked):
+    path = tmp_path / "v.json"
+    path.write_text(
+        json.dumps({"holders": {"9:1": {"voice": "af_bella", "seen": 0}}, "picked": picked})
+    )
+    b = VoiceBook(path, clock=Clock(), alive=lambda _h: True)
+    assert b.assign("9:1", "repo") == VoiceSpec(("af_bella",))
+    assert b.assign("9:1", "repo", face="bm_george") == VoiceSpec(("bm_george",))

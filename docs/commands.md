@@ -35,7 +35,7 @@ The same `keryx` binary runs from a shell:
 | --- | --- |
 | `keryx on`, `keryx off` | Turn speech on or off |
 | `keryx speak-only [ID\|FILE ...]` | Let only these sessions speak. An argument with a `/`, or naming something that exists here, is stored as an absolute path (a folder is refused; a note if it is not a file yet); anything else is a session id. `--everyone` lets every session speak again; no argument shows the list |
-| `keryx reserve [VOICE ...]` | Hand these voices (a name, such as `michael`, or `am_michael`) to a session only when it asks with `KERYX_VOICE`: never from the rotation or a repo's home voice. `--none` clears the list; no argument shows it. The daemon reads it when it starts |
+| `keryx reserve [VOICE ...]` | Hand these voices (a name, such as `michael`, or `am_michael`) to a session only when it asks with `KERYX_VOICE` or klepsydra gave it that face: never from the rotation or a repo's home voice. `--none` clears the list; no argument shows it. The daemon reads it when it starts |
 | `keryx status` | Show settings, whether the daemon is up, and one line per setup check (exit 1 if one is missing) |
 | `keryx say [--out FILE] [--voice NAME] [TEXT]` | Speak TEXT as given, or write it to FILE without playing (-: read from stdin) |
 | `keryx again` | Say this terminal's last line again |
@@ -59,7 +59,8 @@ as usual.
 
 ## Voices
 
-Each terminal speaks in its own voice, through `/clear` and resume too. A repo keeps its voice
+Each terminal speaks in its own voice, through `/clear` and resume too. With klepsydra, each
+session speaks in the face its card wears, whatever its terminal held. A repo keeps its voice
 across restarts. A second terminal open in the same repo borrows another voice. Every single
 voice is handed out before any blend, even one an idle repo calls home; once all are held, new
 terminals get blends of two, and a terminal on a blend moves to a single voice once one
@@ -70,7 +71,8 @@ To change a voice, run `keryx voice` in a terminal (with `!` inside Claude Code)
 sample line in each voice, then asks you to pick one by number or name. `keryx voice bella` sets
 one straight away. The terminal you ran it in switches to the pick at once; it also becomes the
 `voice` that leads new terminals, which takes effect once the daemon restarts (`keryx off`, then
-on, or its idle exit). Other terminals keep theirs.
+on, or its idle exit). Other terminals keep theirs. A pick outranks klepsydra's face until that
+Claude Code process ends.
 
 The picker offers the rotation pool plus a few specialty voices, such as the `nicole` headphone
 voice, which come next in rotation after the pool voices. The `voice` setting itself accepts any Kokoro voice, even one

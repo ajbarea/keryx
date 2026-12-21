@@ -1,4 +1,4 @@
-"""Tell klepsydra's wall which voice is speaking: `speaking.json` in its fleet folder.
+"""klepsydra's fleet folder: read a session's face, and tell the wall which voice is speaking.
 
 Contract: docs/speaking-signal.md. Every failure is logged at debug and swallowed; speech
 never waits on or fails because of this file.
@@ -11,6 +11,8 @@ import json
 import logging
 import math
 import os
+import re
+import stat
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -25,6 +27,7 @@ FILE = "speaking.json"
 ENVELOPE_HZ = 20
 APP_ID = "dev.ajsoftworks.klepsydra"
 CLOSE_WAIT = 0.5  # seconds `close` waits for the writer before abandoning it
+RECORD_MAX = 1 << 20  # bytes read of a session record; klepsydra's are far smaller
 STALE_TMP = 60.0  # seconds before another run's temp file counts as litter
 
 
@@ -65,6 +68,27 @@ def fleet_dir(env: Mapping[str, str] | None = None, osrelease: str | None = None
         home = env.get("HOME", "")
         data = f"{home}/.local/share" if home else ""
     return Path(data) / APP_ID / "fleet" if data.startswith("/") else None
+
+
+def face_of(folder: Path | None, session: str) -> str | None:
+    """The face klepsydra gave `session` for life, a voice key such as `bm_george`: `face` in
+    `<folder>/<session>.json`. None without klepsydra, a record or a face."""
+    if folder is None or not re.fullmatch(r"[0-9a-fA-F-]{36}", session):
+        return None
+    try:
+        # Never blocks on a FIFO: the daemon answers one request at a time.
+        fd = os.open(folder / f"{session}.json", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            # A FIFO or a device is no record, and a non-blocking read of one can return None.
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None
+            record = json.loads(f.read(RECORD_MAX))
+    except (OSError, ValueError, RecursionError) as exc:
+        if not isinstance(exc, FileNotFoundError):
+            log.debug("could not read %s's record: %s", session, exc)
+        return None
+    face = record.get("face") if isinstance(record, dict) else None
+    return face if isinstance(face, str) and re.fullmatch(r"[a-z]{2}_[a-z0-9]+", face) else None
 
 
 def claude_of(terminal: str) -> tuple[int, int] | None:

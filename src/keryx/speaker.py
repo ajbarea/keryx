@@ -48,14 +48,18 @@ class Voice(Protocol):
 
 
 class Voices(Protocol):
-    def assign(self, holder: str, source: str, requested: str | None = None) -> VoiceSpec: ...
+    def assign(
+        self, holder: str, source: str, requested: str | None = None, face: str | None = None
+    ) -> VoiceSpec: ...
     def pin(self, holder: str, label: str) -> bool: ...
 
 
 class SpeechQueue(Protocol):
     def submit(self, utt: Utterance) -> None: ...
     def stop(self, session: str | None = None, terminal: str = "") -> None: ...
-    def claim(self, holder: str, source: str, voice: str | None = None) -> VoiceSpec | None: ...
+    def claim(
+        self, holder: str, source: str, voice: str | None = None, face: str | None = None
+    ) -> VoiceSpec | None: ...
     def pin(self, holder: str, label: str) -> bool: ...
     def knows(self, spec: VoiceSpec) -> bool: ...
     def again(self, holder: str) -> bool: ...
@@ -148,10 +152,12 @@ class Speaker:
             self._active.append(utt)
             self._cond.notify_all()
 
-    def claim(self, holder: str, source: str, voice: str | None = None) -> VoiceSpec | None:
-        """`holder` started or sent a prompt: hold its voice before it speaks, and return it."""
+    def claim(
+        self, holder: str, source: str, voice: str | None = None, face: str | None = None
+    ) -> VoiceSpec | None:
+        """`holder` started, sent a prompt or speaks: hold its voice, and return it."""
         if self._voices is not None and holder:
-            return self._voices.assign(holder, source, requested=voice)
+            return self._voices.assign(holder, source, requested=voice, face=face)
         return None
 
     def pin(self, holder: str, label: str) -> bool:

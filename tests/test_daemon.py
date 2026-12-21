@@ -31,8 +31,9 @@ class FakeSpeaker:
         self.stopped.append(session)
         self.stopped_terminals = [*getattr(self, "stopped_terminals", []), terminal]
 
-    def claim(self, holder, source, voice=None):
+    def claim(self, holder, source, voice=None, face=None):
         self.claimed.append((holder, source, voice) if voice else (holder, source))
+        self.faces = [*getattr(self, "faces", []), face]
 
     def pin(self, holder, label):
         self.pinned = [*getattr(self, "pinned", []), (holder, label)]
@@ -890,8 +891,8 @@ def test_a_hooks_say_speaks_in_the_voice_its_terminal_holds():
     from keryx.voices import VoiceSpec
 
     class Holding(FakeSpeaker):
-        def claim(self, holder, source, voice=None):
-            super().claim(holder, source, voice)
+        def claim(self, holder, source, voice=None, face=None):
+            super().claim(holder, source, voice, face)
             return VoiceSpec(("am_michael",))  # a `keryx voice` pick outranks the session's
 
     sp = Holding()
@@ -915,3 +916,32 @@ def test_with_no_voice_book_a_hooks_say_still_speaks_in_the_asked_for_voice():
     handle({"op": "say", "text": "Hi.", "session": "s1", "terminal": "9:1", "voice": "zz_nope"}, sp)
     assert sp.submitted[0].voice.names == ("bf_emma",)
     assert sp.submitted[1].voice is None
+
+
+def test_every_line_of_a_session_is_in_the_face_its_record_names(tmp_path, monkeypatch):
+    """Through the real reader and voice book: a prompt, its reply, then a /clear."""
+    from keryx.voices import VoiceBook
+
+    monkeypatch.setenv("KLEPSYDRA_DIR", str(tmp_path))
+    fleet = tmp_path / "fleet"
+    fleet.mkdir()
+    one, two = "3f1c0a52-7b1e-4c0e-9a55-2f6f0d1d7a10", "3f1c0a52-7b1e-4c0e-9a55-2f6f0d1d7a11"
+    book = VoiceBook(tmp_path / "v.json", alive=lambda _h: True)
+
+    class Real(FakeSpeaker):
+        def claim(self, holder, source, voice=None, face=None):
+            return book.assign(holder, source, requested=voice, face=face)
+
+    sp = Real()
+
+    def say(session, **more):
+        handle({"op": "say", "text": "Hi.", "session": session, "terminal": "9:1"} | more, sp)
+        return sp.submitted[-1].voice.label()
+
+    first = say(one)  # keryx's hook can come before the record
+    assert first != "bm_george"
+    (fleet / f"{one}.json").write_text('{"face": "bm_george"}')
+    assert say(one) == "bm_george"
+    assert say(one, voice="am_michael") == "bm_george"
+    (fleet / f"{two}.json").write_text('{"face": "af_nova"}')
+    assert say(two) == "af_nova", "the same terminal after /clear"

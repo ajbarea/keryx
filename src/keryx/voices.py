@@ -3,7 +3,8 @@
 A repo keeps the first voice it was given that no other repo calls home, unless another
 terminal is using it; then, like a second terminal in the same repo, it borrows the next
 voice nobody holds. A terminal holds its voice while its Claude Code process runs, across
-`/clear` and resume. Every single voice is handed out before any blend, since each is a
+`/clear` and resume. A session klepsydra gave a face speaks in that voice instead.
+Every single voice is handed out before any blend, since each is a
 character on klepsydra's wall; past them come same-gender blends, so voices only repeat once
 every blend is taken too.
 Homes and holds are saved, so a daemon restart changes nobody's voice.
@@ -216,7 +217,8 @@ class VoiceBook:
         self._clock = clock
         self._active_seconds = active_seconds
         self._home_seconds = home_seconds
-        self._home, self._held = self._load()  # by source, by holder
+        # By source, by holder; the holders whose voice is the user's own pick (`pin`).
+        self._home, self._held, self._picked = self._load()
         self._saved = float("-inf")
 
     def _ensure_spec(self, label: str) -> int | None:
@@ -251,25 +253,40 @@ class VoiceBook:
             (spec for i, spec in enumerate(self._specs) if not self._is_reserved(i)), self._specs[0]
         )
 
-    def assign(self, holder: str, source: str, requested: str | None = None) -> VoiceSpec:
+    def assign(
+        self, holder: str, source: str, requested: str | None = None, face: str | None = None
+    ) -> VoiceSpec:
         """The voice for `holder` (a terminal, else a session), working in repo `source`.
 
         When `requested` (the session's `KERYX_VOICE`) names a valid, available Kokoro voice and
         `holder` holds none yet, `holder` holds that voice without changing the repo's home
         voice. A voice it already holds, such as a `keryx voice` pick, stays, unless it has
         since been reserved and `requested` does not name it.
+        `face` (klepsydra's for this session) outranks both, reserved or shared: `holder` moves to
+        it, unless the voice it holds is the user's own pick. The repo's home voice stays.
         Without a holder (`keryx say`, scripts): the first voice nobody holds, so a notice
         is never mistaken for a terminal's line.
         """
         now = self._clock()
         self._expire(now)
         req_index = self._ensure_spec(requested) if holder and requested else None
-        held = self._held.get(holder) if holder else None
+        held = prior = self._held.get(holder) if holder else None
         # A voice reserved since it was handed out (keryx reserve, then a restart) is given up,
-        # unless this holder asks for it by name.
+        # pick and all, unless this holder asks for it by name.
+        unpicked = False
         if held is not None and self._is_reserved(held[0]) and held[0] != req_index:
             del self._held[holder]
+            unpicked = holder in self._picked
+            self._picked.discard(holder)
             held = None
+        face_index = self._ensure_spec(face) if holder and face else None
+        if face_index is not None and holder not in self._picked:
+            # Saved at once only when something changed: a reserved face is let go and taken
+            # back on every call, and the file is written at most once a SAVE_SECONDS otherwise.
+            moved = unpicked or (prior or (None, now))[0] != face_index
+            self._held[holder] = (face_index, now)
+            self._save(now, force=moved)
+            return self._specs[face_index]
         if req_index is not None and (held is None or held[0] == req_index):
             self._held[holder] = (req_index, now)
             self._save(now, force=held is None)
@@ -341,8 +358,9 @@ class VoiceBook:
         """Hold `holder` on the voice `label`, overriding what it would be handed.
 
         For `keryx voice`: the terminal the user picked a voice in keeps that voice until they
-        pick again, while every other terminal keeps its own. Returns False when the label is
-        not a voice in the catalogue, or there is no terminal to pin (a bare shell).
+        pick again, even over a face, while every other terminal keeps its own. Returns False
+        when the label is not a voice in the catalogue, or there is no terminal to pin (a bare
+        shell).
         """
         if not holder:
             return False
@@ -352,6 +370,7 @@ class VoiceBook:
         now = self._clock()
         self._expire(now)
         self._held[holder] = (index, now)
+        self._picked.add(holder)
         self._save(now, force=True)
         return True
 
@@ -363,6 +382,7 @@ class VoiceBook:
             running = self._alive(holder)
             if running or (running is None and now - seen <= self._active_seconds):
                 self._held[holder] = (i, seen)
+        self._picked &= self._held.keys()
         self._home = {
             s: (i, min(seen, now))
             for s, (i, seen) in self._home.items()
@@ -383,14 +403,17 @@ class VoiceBook:
                         return i
         return None
 
-    def _load(self) -> tuple[Table, Table]:
+    def _load(self) -> tuple[Table, Table, set[str]]:
         try:
             raw = json.loads(self._path.read_text())
         except (OSError, ValueError):
-            return {}, {}
+            return {}, {}, set()
         if not isinstance(raw, dict):
-            return {}, {}
-        return self._entries(raw.get("homes")), self._entries(raw.get("holders"))
+            return {}, {}, set()
+        held = self._entries(raw.get("holders"))
+        picked = raw.get("picked")
+        kept = {h for h in picked if isinstance(h, str)} if isinstance(picked, list) else set()
+        return self._entries(raw.get("homes")), held, kept
 
     def _entries(self, raw: object) -> Table:
         """Stored by label, so a reordered pool keeps each voice; unknown labels drop."""
@@ -416,7 +439,11 @@ class VoiceBook:
                 for key, (i, seen) in table.items()
             }
 
-        data = {"homes": entries(self._home), "holders": entries(self._held)}
+        data = {
+            "homes": entries(self._home),
+            "holders": entries(self._held),
+            "picked": sorted(self._picked),
+        }
         with contextlib.suppress(OSError):
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._path.with_suffix(".tmp")

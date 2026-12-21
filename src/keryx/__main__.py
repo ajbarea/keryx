@@ -4,7 +4,7 @@ keryx hook             read a Claude Code hook payload on stdin
 keryx replay-hook      the same for the synchronous "say that again" prompt hook
 keryx on | off         turn speech on or off
 keryx speak-only [ID|FILE ...] | --everyone   let only these sessions speak (none: show the list)
-keryx reserve [VOICE ...] | --none   hand these voices only to a session that asks (none: show them)
+keryx reserve [VOICE ...] | --none   only on request or as a face (none: show them)
 keryx status           show settings, daemon state and setup checks; exit 1 if one is missing
 keryx say [--out FILE] [--voice NAME] [TEXT]   speak TEXT or write to FILE (-: stdin)
 keryx again            say this terminal's last line again
@@ -119,7 +119,7 @@ def _set_voice(cfg: Config, arg: str | None) -> int:
         return 2
     if label in {resolve(r, specs) for r in cfg.reserved_voices}:
         print(
-            f"{label} is reserved (keryx reserve): a session gets it only with KERYX_VOICE",
+            f"{label} is reserved (keryx reserve): {RESERVED_RULE}",
             file=sys.stderr,
         )
         return 2
@@ -185,8 +185,12 @@ def _speak_only(cfg: Config, targets: list[str]) -> int:
     return 0
 
 
+# Who a reserved voice goes to, as `keryx reserve` and `keryx voice` both say it.
+RESERVED_RULE = "a session gets one only with KERYX_VOICE or when klepsydra gave it that face"
+
+
 def _reserve(cfg: Config, targets: list[str]) -> int:
-    """`keryx reserve`: show, set or clear the voices handed out only on request."""
+    """`keryx reserve`: show, set or clear the voices handed out only on request or as a face."""
     usage = "usage: keryx reserve [VOICE ...] | --none"
     if not targets:
         print(", ".join(cfg.reserved_voices) if cfg.reserved_voices else "no voice is reserved")
@@ -212,7 +216,7 @@ def _reserve(cfg: Config, targets: list[str]) -> int:
                 names.append(label)
     set_stored(reserved_voices=names)
     if names:
-        print(f"reserved: {', '.join(names)}: a session gets one only by asking (KERYX_VOICE)")
+        print(f"reserved: {', '.join(names)}: {RESERVED_RULE}")
     else:
         print("no voice is reserved")
     print("note: the daemon reads this when it starts (keryx off, then keryx on)")

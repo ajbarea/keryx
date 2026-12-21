@@ -35,7 +35,7 @@ from keryx.player import WindowsPlayer
 from keryx.pronounce import Lexicon
 from keryx.replies import ReplyClips, replies_dir
 from keryx.speaker import Speaker, SpeechQueue, Utterance, slot_names
-from keryx.speaking import SpeakingSignal, fleet_dir
+from keryx.speaking import SpeakingSignal, face_of, fleet_dir
 from keryx.summarize import OllamaClient, spoken
 from keryx.voice import KokoroVoice
 from keryx.voices import SELECTABLE, VoiceBook, VoiceSpec, holder
@@ -162,15 +162,12 @@ def handle(
             return {"ok": True, "dropped": "stale"}
         voice = None
         if request.get("terminal") or request.get("session"):
-            # A hook names its session's voice: the terminal holds it unless it holds one
-            # already (a `keryx voice` pick), and the hold decides.
-            if request.get("voice"):
-                voice = claim(request, speaker)
-                # No voice book (distinct_voices off): the asked-for voice, if Kokoro has it.
-                if voice is None:
-                    with contextlib.suppress(ValueError):
-                        asked = VoiceSpec.parse(request["voice"])
-                        voice = asked if speaker.knows(asked) else None
+            voice = claim(request, speaker)
+            # No voice book (distinct_voices off): the asked-for voice, if Kokoro has it.
+            if voice is None and request.get("voice"):
+                with contextlib.suppress(ValueError):
+                    asked = VoiceSpec.parse(request["voice"])
+                    voice = asked if speaker.knows(asked) else None
         elif request.get("voice"):
             try:
                 voice = VoiceSpec.parse(request["voice"])
@@ -210,10 +207,17 @@ def handle(
 
 
 def claim(request: dict, speaker: SpeechQueue) -> VoiceSpec | None:
-    """Hold the requesting terminal's voice (its session's, outside a terminal); return it."""
-    who = holder(str(request.get("terminal") or ""), str(request.get("session") or ""))
+    """Hold the requesting terminal's voice (its session's, outside a terminal); return it.
+
+    klepsydra's face for the session decides first, so a `/clear` moves the voice with it."""
+    session = str(request.get("session") or "")
     voice = request.get("voice")
-    return speaker.claim(who, str(request.get("source") or ""), voice=str(voice) if voice else None)
+    return speaker.claim(
+        holder(str(request.get("terminal") or ""), session),
+        str(request.get("source") or ""),
+        voice=str(voice) if voice else None,
+        face=face_of(fleet_dir(), session),
+    )
 
 
 def start_warming(warm: Callable[[], None] | None) -> None:
