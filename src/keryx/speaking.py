@@ -12,6 +12,7 @@ import logging
 import math
 import os
 import re
+import stat
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -78,6 +79,9 @@ def face_of(folder: Path | None, session: str) -> str | None:
         # Never blocks on a FIFO: the daemon answers one request at a time.
         fd = os.open(folder / f"{session}.json", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as f:
+            # A FIFO or a device is no record, and a non-blocking read of one can return None.
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None
             record = json.loads(f.read(RECORD_MAX))
     except (OSError, ValueError, RecursionError) as exc:
         if not isinstance(exc, FileNotFoundError):

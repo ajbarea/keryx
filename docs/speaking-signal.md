@@ -1,6 +1,6 @@
 # Speaking signal
 
-While keryx plays a line, it writes `speaking.json` into klepsydra's fleet folder, so the wall can show which session is speaking. keryx only writes; klepsydra reads. Turn it off with the `speaking_signal` setting (`KERYX_SPEAKING_SIGNAL=0`).
+While keryx plays a line, it writes `speaking.json` into klepsydra's fleet folder, so the wall can show which session is speaking. keryx only writes it; klepsydra reads. In the other direction keryx reads one field klepsydra writes: the session's `face`, from the same folder (below). Turn it off with the `speaking_signal` setting (`KERYX_SPEAKING_SIGNAL=0`).
 
 ## Where
 
@@ -51,3 +51,12 @@ A crash or a killed daemon leaves the last file behind. A reader must treat the 
 ```json
 {"v":1,"voice":"af_heart","terminal":"48213:9120441","claude_pid":48213,"claude_start":9120441,"session_id":"3f1c0a52-7b1e-4c0e-9a55-2f6f0d1d7a10","started_at":1792520221.2,"ends_at":1792520223.7,"envelope":[0.12,0.55,1.0,0.8,0.31]}
 ```
+
+## The face keryx reads
+
+At each prompt and reply keryx reads `<klepsydra dir>/fleet/<session id>.json`, the session's
+record, for `face`: a Kokoro voice name such as `bm_george`. The session id must be a UUID; the
+record must be a regular file, not a link, at most 1 MiB, and the face must look like a voice
+name (`[a-z]{2}_[a-z0-9]+`). Anything else, or no record, means no face, and keryx chooses as
+it does without klepsydra. klepsydra writes the record by rename under its lock, so keryx reads
+either the old record or the new one. How the face ranks against other choices: [design](design.md).

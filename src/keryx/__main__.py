@@ -119,7 +119,8 @@ def _set_voice(cfg: Config, arg: str | None) -> int:
         return 2
     if label in {resolve(r, specs) for r in cfg.reserved_voices}:
         print(
-            f"{label} is reserved (keryx reserve): a session gets it only with KERYX_VOICE",
+            f"{label} is reserved (keryx reserve): "
+            "a session gets it only with KERYX_VOICE or its face",
             file=sys.stderr,
         )
         return 2

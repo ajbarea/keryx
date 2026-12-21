@@ -390,6 +390,11 @@ def test_only_a_regular_file_is_a_record_and_a_fifo_never_blocks(tmp_path):
     record = tmp_path / f"{SESSION}.json"
     os.mkfifo(record)
     assert face_of(tmp_path, SESSION) is None
+    writer = os.open(record, os.O_RDWR)  # held open by a writer, a read would return None
+    try:
+        assert face_of(tmp_path, SESSION) is None
+    finally:
+        os.close(writer)
     record.unlink()
     record.mkdir()
     assert face_of(tmp_path, SESSION) is None

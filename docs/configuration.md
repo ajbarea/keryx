@@ -19,7 +19,7 @@ back to the default, and the daemon log names it; `speak_only` instead lets nobo
 | `enabled` | `true` | Speak at all |
 | `voice` | `af_heart` | Any [Kokoro voice](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md); the first voice handed out |
 | `distinct_voices` | `true` | Give each terminal its own voice; `false` speaks every terminal in `voice` |
-| `reserved_voices` | `[]` | Voices handed to a session only when it asks with `KERYX_VOICE`: never from the rotation, a repo's home voice, or to a line with no terminal. A blend that includes one counts as reserved, a session already holding one gives it up, and `keryx voice` refuses one. Names as `keryx voice` takes them (`michael` or `am_michael`). For an orchestrator's voice, so no worker sounds like it. Set it with `keryx reserve` |
+| `reserved_voices` | `[]` | Voices handed to a session only when it asks with `KERYX_VOICE` or klepsydra gave it that face: never from the rotation, a repo's home voice, or to a line with no terminal. A blend that includes one counts as reserved, a session already holding one gives it up, and `keryx voice` refuses one. Names as `keryx voice` takes them (`michael` or `am_michael`). For an orchestrator's voice, so no worker sounds like it. Set it with `keryx reserve` |
 | `speak_only` | `[]` | Only these sessions speak: session ids, or files (an absolute or `~` path) listing one id a line (text after a `#` is a comment), read at every hook event, so editing the file takes effect at once. A session id changes on `/clear`, so a file the caller keeps current (such as an orchestrator's session record) outlasts a raw id. Every other session's hook stops before the daemon, so it costs nothing. A file that cannot be read, is not a regular file, or is over 64 KiB names nobody. `[]`: every session speaks. Set it with `keryx speak-only` |
 | `speed` | `1.0` | Speaking rate |
 | `loudness` | `-16.0` | Loudness (LUFS) every sentence is brought to before it plays |
@@ -40,7 +40,7 @@ back to the default, and the daemon log names it; `speak_only` instead lets nobo
 | Variable | Effect |
 | --- | --- |
 | `KERYX_<FIELD>` | Overrides the setting of that name, one variable per field above |
-| `KERYX_VOICE` | In a session's environment, the voice that session asks for: its terminal holds it unless it already holds one, so a `keryx voice` pick stays. With `distinct_voices` off, each reply speaks in it. The daemon serves every session and takes its default voice from the file |
+| `KERYX_VOICE` | In a session's environment, the voice that session asks for: its terminal holds it unless it already holds one, so a `keryx voice` pick stays. A face klepsydra gave the session outranks it ([design](design.md)). With `distinct_voices` off, each reply speaks in it. The daemon serves every session and takes its default voice from the file |
 | `XDG_CONFIG_HOME` | Moves the config directory; `config.json` and `pronounce.json` live in `$XDG_CONFIG_HOME/keryx` |
 | `XDG_CACHE_HOME` | Moves the cache directory; the daemon socket, `voices.json` and the venvs live in `$XDG_CACHE_HOME/keryx` |
 | `XDG_STATE_HOME` | Moves the state directory; `daemon.log` and `daemon.stderr` live in `$XDG_STATE_HOME/keryx/log` |

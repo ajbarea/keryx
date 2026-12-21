@@ -93,7 +93,8 @@ klepsydra gives each session one face for life and writes it in the session's re
 ([its rules](https://github.com/ajbarea/klepsydra/blob/main/docs/faces.md)). keryx reads that
 record at each prompt and reply, and the terminal holds the voice it names, over `KERYX_VOICE`,
 `keryx reserve` and what the terminal held, so a `/clear` moves the voice with the face. Two
-running sessions share a voice only when klepsydra gave them one face. Only a `keryx voice` pick
+sessions with faces share a voice only when klepsydra gave them one face; one with no face yet, or
+a pick, can hold a voice another's face names. Only a `keryx voice` pick
 outranks it. With no record, no face or no such voice, keryx chooses as above.
 
 A terminal is its Claude Code process: the hook's nearest ancestor named `claude`, as
