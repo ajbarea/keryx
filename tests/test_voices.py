@@ -1051,6 +1051,24 @@ def test_a_pick_given_up_as_reserved_lets_the_face_back_in(tmp_path):
     assert b.assign("9:1", "repo", face="bm_george") == VoiceSpec(("bm_george",))
 
 
+def test_a_reserved_face_is_not_written_down_on_every_call(tmp_path):
+    clock, path = Clock(), tmp_path / "v.json"
+    b = VoiceBook(path, clock=clock, alive=lambda _h: True, reserved=["am_michael"])
+    assert b.assign("9:1", "repo", face="am_michael") == VoiceSpec(("am_michael",))
+    path.unlink()
+    clock.now += 1
+    assert b.assign("9:1", "repo", face="am_michael") == VoiceSpec(("am_michael",))
+    assert not path.exists()
+
+
+def test_a_reserved_pick_asked_for_by_name_outranks_the_face(tmp_path):
+    clock, path = Clock(), tmp_path / "v.json"
+    assert VoiceBook(path, clock=clock, alive=lambda _h: True).pin("9:1", "af_bella")
+    b = VoiceBook(path, clock=clock, alive=lambda _h: True, reserved=["af_bella"])
+    got = b.assign("9:1", "repo", requested="af_bella", face="bm_george")
+    assert got == VoiceSpec(("af_bella",))
+
+
 def test_the_face_a_terminal_holds_outlasts_a_restart(tmp_path):
     clock, path = Clock(), tmp_path / "v.json"
     b = VoiceBook(path, clock=clock, alive=lambda _h: True)
