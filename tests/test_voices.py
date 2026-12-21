@@ -1048,13 +1048,15 @@ def test_a_pick_given_up_as_reserved_lets_the_face_back_in(tmp_path):
     assert b.pin("9:1", "af_bella")
     # keryx reserve af_bella, then a restart: the pick is given up, and with it the pick's rank.
     b = VoiceBook(path, clock=clock, alive=lambda _h: True, reserved=["af_bella"])
-    assert b.assign("9:1", "repo") != VoiceSpec(("af_bella",))
     assert b.assign("9:1", "repo", face="bm_george") == VoiceSpec(("bm_george",))
 
 
 def test_the_face_a_terminal_holds_outlasts_a_restart(tmp_path):
     clock, path = Clock(), tmp_path / "v.json"
-    VoiceBook(path, clock=clock, alive=lambda _h: True).assign("9:1", "repo", face="bm_george")
+    b = VoiceBook(path, clock=clock, alive=lambda _h: True)
+    b.assign("9:1", "repo")  # saved; a move a second later is saved at once too
+    clock.now += 1
+    b.assign("9:1", "repo", face="bm_george")
     again = VoiceBook(path, clock=clock, alive=lambda _h: True)
     assert again.assign("9:1", "repo") == VoiceSpec(("bm_george",))
 

@@ -269,20 +269,20 @@ class VoiceBook:
         """
         now = self._clock()
         self._expire(now)
-        face_index = self._ensure_spec(face) if holder and face else None
-        if face_index is not None and holder not in self._picked:
-            moved = self._held.get(holder, (None, now))[0] != face_index
-            self._held[holder] = (face_index, now)
-            self._save(now, force=moved)
-            return self._specs[face_index]
         req_index = self._ensure_spec(requested) if holder and requested else None
         held = self._held.get(holder) if holder else None
         # A voice reserved since it was handed out (keryx reserve, then a restart) is given up,
-        # unless this holder asks for it by name.
+        # pick and all, unless this holder asks for it by name.
         if held is not None and self._is_reserved(held[0]) and held[0] != req_index:
             del self._held[holder]
             self._picked.discard(holder)
             held = None
+        face_index = self._ensure_spec(face) if holder and face else None
+        if face_index is not None and holder not in self._picked:
+            moved = (held or (None, now))[0] != face_index
+            self._held[holder] = (face_index, now)
+            self._save(now, force=moved)
+            return self._specs[face_index]
         if req_index is not None and (held is None or held[0] == req_index):
             self._held[holder] = (req_index, now)
             self._save(now, force=held is None)

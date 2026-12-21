@@ -975,6 +975,7 @@ def test_reserve_shows_sets_and_clears_the_reserved_voices(capsys):
     out = capsys.readouterr().out
     assert Config.load().reserved_voices == ["am_michael", "bf_emma"]
     assert "reserved: am_michael, bf_emma" in out and "keryx off, then keryx on" in out
+    assert "klepsydra gave it that face" in out
     assert cli.main(["reserve"]) == 0
     assert capsys.readouterr().out.strip() == "am_michael, bf_emma"
     assert cli.main(["reserve", "--none"]) == 0
