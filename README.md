@@ -81,7 +81,9 @@ sets a pronunciation from the shell, `keryx pronounce` lists them, and `keryx pr
 forgets one; they are kept in `~/.config/keryx/pronounce.json`. A saying between slashes is
 phonemes, for sounds English spelling cannot reach: `keryx pronounce techne /tˈexni/`.
 
-Each terminal speaks in its own voice, through `/clear` and resume too. A repo keeps its
+Each terminal speaks in its own voice, through `/clear` and resume too. With
+[klepsydra](https://github.com/ajbarea/klepsydra), each session speaks in the face its card
+wears. A repo keeps its
 voice across restarts, a second terminal open in the same repo borrows another, and
 once every single voice is held new terminals get blends of two. `keryx voice` plays a sample in
 each voice and lets you pick one (or `keryx voice bella` to set it directly); it also offers a few

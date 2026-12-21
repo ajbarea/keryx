@@ -88,6 +88,14 @@ a single voice once one frees, its repo's own first. Past the singles come same-
 voices' style vectors) at 50/50, 70/30 and 30/70; blends across genders are reported to come
 out muddy. All eight first voices and three blends were told apart by ear on 2026-10-02.
 
+klepsydra gives each session one face for life and writes it in the session's record,
+`fleet/<session id>.json`, as `face`: a Kokoro voice name
+([its rules](https://github.com/ajbarea/klepsydra/blob/main/docs/faces.md)). keryx reads that
+record at each prompt and reply, and the terminal holds the voice it names, over `KERYX_VOICE`,
+`keryx reserve` and what the terminal held, so a `/clear` moves the voice with the face. Two
+running sessions share a voice only when klepsydra gave them one face. Only a `keryx voice` pick
+outranks it. With no record, no face or no such voice, keryx chooses as above.
+
 A terminal is its Claude Code process: the hook's nearest ancestor named `claude`, as
 `pid:starttime` so a reused pid is not mistaken for it. Session ids would not do: `/clear`
 and resume start new sessions in the same terminal, and `SessionEnd` gets a 1.5 s budget at

@@ -59,7 +59,8 @@ as usual.
 
 ## Voices
 
-Each terminal speaks in its own voice, through `/clear` and resume too. A repo keeps its voice
+Each terminal speaks in its own voice, through `/clear` and resume too. With klepsydra, each
+session speaks in the face its card wears, whatever its terminal held. A repo keeps its voice
 across restarts. A second terminal open in the same repo borrows another voice. Every single
 voice is handed out before any blend, even one an idle repo calls home; once all are held, new
 terminals get blends of two, and a terminal on a blend moves to a single voice once one
@@ -70,7 +71,8 @@ To change a voice, run `keryx voice` in a terminal (with `!` inside Claude Code)
 sample line in each voice, then asks you to pick one by number or name. `keryx voice bella` sets
 one straight away. The terminal you ran it in switches to the pick at once; it also becomes the
 `voice` that leads new terminals, which takes effect once the daemon restarts (`keryx off`, then
-on, or its idle exit). Other terminals keep theirs.
+on, or its idle exit). Other terminals keep theirs. A pick outranks klepsydra's face until that
+Claude Code process ends.
 
 The picker offers the rotation pool plus a few specialty voices, such as the `nicole` headphone
 voice, which come next in rotation after the pool voices. The `voice` setting itself accepts any Kokoro voice, even one

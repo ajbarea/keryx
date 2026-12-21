@@ -297,7 +297,7 @@ class FakeVoices:
         self.picked = picked
         self.claimed = []
 
-    def assign(self, holder, source, requested=None):
+    def assign(self, holder, source, requested=None, face=None):
         self.claimed.append((holder, source, requested) if requested else (holder, source))
         return self.picked.get(holder)
 
