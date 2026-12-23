@@ -1,4 +1,4 @@
-"""Claude Code hook entry point: map a hook event to a daemon request."""
+"""Map a Claude Code or Antigravity (AGY) hook event to a daemon request."""
 
 from __future__ import annotations
 
@@ -116,7 +116,7 @@ def last_assistant_message_from_transcript(path: str | Path, max_bytes: int = 12
 
 
 def normalize(event: dict) -> dict:
-    """Normalize Claude Code or Antigravity (AGY) hook payload into canonical format."""
+    """The payload under Claude Code's field names, whichever engine sent it."""
     if not isinstance(event, dict):
         return {}
 

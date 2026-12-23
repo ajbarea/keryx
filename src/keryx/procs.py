@@ -1,6 +1,6 @@
-"""Which Claude Code process a hook runs under, and whether a process is still alive.
+"""Which Claude Code (or Antigravity) process a hook runs under, and whether it is still alive.
 
-A terminal is identified by its Claude Code process, not its session: `/clear` and resume
+A terminal is identified by that process, not its session: `/clear` and resume
 start new sessions in the same terminal. The id is `pid:starttime`, so a reused pid is
 never mistaken for the terminal that held it.
 """
@@ -38,7 +38,8 @@ def _is_claude(pid: int, proc: Path) -> bool:
 
 
 def terminal_id(pid: int | None = None, proc: Path = PROC) -> str:
-    """`pid:starttime` of the nearest Claude Code ancestor, or "" outside one."""
+    """`pid:starttime` of the nearest `CLAUDE_NAMES` process, `pid` (default: this process)
+    included, or "" when there is none."""
     pid = os.getpid() if pid is None else pid
     for _ in range(32):
         fields = _stat(pid, proc)

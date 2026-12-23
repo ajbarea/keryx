@@ -48,7 +48,7 @@ def spawn() -> subprocess.Popen:
         os.replace(err, err.with_name("daemon.stderr.1"))
     fd = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
-        os.fchmod(fd, 0o600)  # umask could have narrowed nothing, but an old file was wider
+        os.fchmod(fd, 0o600)  # open's mode applies only to a file it creates
         return subprocess.Popen(
             [sys.executable, "-m", "keryx", "daemon"],
             stdin=subprocess.DEVNULL,
