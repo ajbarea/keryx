@@ -8,14 +8,15 @@ Repo-specific facts the techne skills read. Logic lives in the skills; only fact
 - kind: Claude Code plugin (listed in the `techne` marketplace as `keryx@techne`; this repo
   has no marketplace of its own) with a Zensical docs site. Public.
 - default_branch: main
-- package_root: `src/keryx/` (hook, client, daemon, summarize, text, voice, voices, speaker,
-  player, loudness, pronounce, procs, config). Plugin surface: `.claude-plugin/plugin.json`,
-  `hooks/hooks.json`, `hooks/register.ts` (the `/keryx` mod command), `skills/pronounce/`,
-  `bin/keryx`, `bin/keryx-replay`. `eval/` holds the summarizer evaluation.
+- package_root: `src/keryx/` (hook, client, daemon, summarize, headroom, text, voice, voices, speaker,
+  speaking, replies, player, loudness, pronounce, procs, doctor, config; `ducker.cs` is compiled on
+  the Windows side). Plugin surface: `.claude-plugin/plugin.json`, `hooks/hooks.json`,
+  `hooks/register.ts` (the `/keryx` mod command), `hooks.json` (Antigravity's hooks),
+  `skills/pronounce/`, `bin/keryx`, `bin/keryx-replay`. `eval/` holds the summarizer evaluation.
 - language: Python (>=3.12,<3.14); CI matrix covers 3.12 and 3.13. TypeScript for the hooks
   module.
 - toolchain: uv, ruff (format + lint), ty (types), pytest
-- cli_entrypoint: `bin/keryx <hook|replay-hook|on|off|status|say|again|pronounce|voices|stop|daemon>`
+- cli_entrypoint: `bin/keryx <command>`; the commands are `COMMANDS` in `src/keryx/__main__.py`
 - runner: none. Targets run directly via `make`; there is no `logs/dev-<ts>-*.log` archive
   convention, so the audit's log-reconciliation phase is N/A.
 - has: a `cuda` extra (about 2 GB of NVIDIA wheels, not installed in CI), WSL2-only playback
@@ -25,11 +26,14 @@ Repo-specific facts the techne skills read. Logic lives in the skills; only fact
 
 ### Phase 1 — Lint
 
-- `make lint` → `ruff format --check .`, `ruff check .`, `ty check`
+- `make lint` → `ruff format --check .`, `ruff check .`, `ty check`, and `cffconvert --validate` on
+  `CITATION.cff` (fetched by uv, so the first run needs network)
+- `make zizmor`, `make actionlint` → security scan and lint of `.github/workflows/`
 
 ### Phase 2 — Test
 
-- `make test` → pytest with coverage. The suite never loads Kokoro.
+- `make test` → pytest with coverage. Two tests download the Kokoro model (about 350 MB
+  each) and load it on the CPU (#141), so they fail without network.
 
 ### Phase 3 — Mod
 
@@ -42,12 +46,14 @@ Repo-specific facts the techne skills read. Logic lives in the skills; only fact
 
 ### Fast audit
 
-- `make lint` then `make test`
+- `make lint`, `make zizmor`, `make actionlint`, then `make test`
 
 ### do_not_run
 
 - `make docs`: interactive server
-- `bin/keryx daemon`, `bin/keryx say`, `bin/keryx voices`: start the daemon and play audio
+- `bin/keryx` with `daemon`, `on`, `say`, `again`, `voice`, `voices` or `pronounce WORD SAYING`: start
+  the daemon or play audio through the PC's speakers
+- `bin/keryx off`, `bin/keryx stop`: shut down or silence the daemon every session shares
 
 ## ci_audit
 
@@ -56,7 +62,8 @@ Repo-specific facts the techne skills read. Logic lives in the skills; only fact
   `.github/workflows/dependabot-auto-merge.yml`
 - referenced configs: `pyproject.toml` (`requires-python`, `[tool.ruff]`, dev group),
   `uv.lock`, `Makefile`, `zensical.toml`
-- tool error markers: `ruff`, `ty`, `FAILED` / `passed` (pytest), `tsc`, `zensical`
+- tool error markers: `ruff`, `ty`, `FAILED` / `passed` (pytest), `tsc`, `zensical`, `zizmor`,
+  `actionlint`
 
 ## slop_ground_truth
 
@@ -85,11 +92,13 @@ Subagent scan-area split:
 
 - config: `zensical.toml`
 - workflow: `.github/workflows/docs.yml`
-- css_files: `docs/stylesheets/landing.css`, `docs/stylesheets/extra.css`
-- js_files: `docs/javascripts/reveal.js`
+- css_files (this site's own): `docs/stylesheets/landing.css`, `docs/stylesheets/extra.css`
+- js_files: all shared, see below
 - build_command: `uv run --no-sync python -m zensical build --clean --strict`
 - site_url: `https://ajbarea.github.io/keryx/`
 - action_pins: full-SHA pins with a `# vX.Y.Z` comment, kept current by Dependabot; the same
   pins as sphragis's `docs.yml`
-- shared files: `overrides/`, `docs/javascripts/reveal.js` and `tests/test_docs_nav.py` come
-  from `techne:docs-site`'s `scripts/sync_shared.py`; change them in techne, not here
+- shared files: `overrides/`, `docs/javascripts/`, `docs/stylesheets/shared.css`,
+  `docs/stylesheets/figures.css`, `docs_hooks/` and `tests/test_docs_nav.py` come from
+  `techne:docs-site`'s `scripts/sync_shared.py`; change them in techne, not here. Dependabot
+  watches techne's copy of `docs_hooks/package.json`, so this repo has no npm entry

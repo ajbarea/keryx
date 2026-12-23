@@ -60,19 +60,23 @@ reliably. A fresh `powershell.exe` costs 309 to 444 ms, so one process stays ope
 - Each request carries a `prompt_id`. Hooks run async, so a reply's hook can land after the
   next prompt's, and the daemon drops a reply from an older prompt than the session's latest.
 - A terminal is its Claude Code process, found as the hook's nearest ancestor named `claude` or `claude-code`. An npm install,
-  which runs as `node .../@anthropic-ai/claude-code/cli.js`, counts too.
+  which runs as `node .../@anthropic-ai/claude-code/cli.js`, counts too, and so does an Antigravity
+  process (`agy`, `antigravity` or `antigravity-cli`).
   It holds its voice while that process runs, through `/clear` and resume; a session klepsydra
   gave a face speaks in that voice instead (see design.md).
 - A repo keeps the voice it was first given, stored by label in `voices.json`. The repo name
   is read from `.git` directly, so a prompt never waits on a `git` subprocess.
 - Headless sessions (`claude -p` and the Agent SDK) stay silent.
 - The daemon exits after 4 hours idle.
+- Antigravity runs the same `keryx hook` from `hooks.json` at the repo root, on `SessionStart`,
+  `PreInvocation` and `Stop`. Its `Stop` payload names a transcript file instead of holding the
+  reply, so keryx reads the last reply from the end of that file.
 
 ## Cold start
 
 Ollama aborts a model load when its client hangs up. The summarizer therefore loads the model
-first under a 120 second timeout, then generates under 30 seconds. The model stays loaded 30
-minutes after its last use. `SessionStart` and each prompt preload it, so the load happens
+first under a 120 second timeout, then generates under 30 seconds. The model stays loaded for
+`keep_alive` (5 minutes by default) after its last use. `SessionStart` and each prompt preload it, so the load happens
 while you type and while Claude works.
 
 ## Why "keryx"

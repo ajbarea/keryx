@@ -19,7 +19,7 @@ One JSON object on one line.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `v` | int | Schema version, `1` |
-| `voice` | string | The voice label speaking, as in `voices.json` (a blend reads `a+b`) |
+| `voice` | string | The voice label speaking, as in `voices.json` (a blend reads `af_heart(0.7)+af_bella(0.3)`) |
 | `terminal` | string | keryx's terminal key, `<pid>:<starttime>` of the Claude Code process; `""` outside one |
 | `claude_pid` | int | Claude Code's pid. Absent when `terminal` is empty |
 | `claude_start` | int | Its `/proc/<pid>/stat` field 22. Absent with `claude_pid` |
