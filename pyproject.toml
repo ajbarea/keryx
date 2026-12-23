@@ -31,11 +31,13 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "actionlint-py==1.7.12.*",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
     "ty>=1.5,<1.6",
     "zensical>=0.1.6",
+    "zizmor>=1.33.1",
 ]
 
 [tool.uv]

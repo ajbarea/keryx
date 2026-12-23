@@ -43,6 +43,10 @@ jobs:
       # No `cuda` extra: the suite never loads Kokoro, and the extra is ~2 GB.
       - run: uv sync --locked
       - run: make lint
+      - run: make zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: make actionlint
       - run: make test
 
   mod:
