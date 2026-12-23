@@ -808,15 +808,12 @@ def test_session_can_request_named_voice(tmp_path):
     clock = Clock()
     path = tmp_path / "v.json"
     b = VoiceBook(path, clock=clock, active_seconds=60)
-    # s1 requests bf_alice in repo ariadne
     v1 = b.assign("s1", "ariadne", requested="bf_alice")
     assert v1 == VoiceSpec(("bf_alice",))
 
-    # s1 keeps bf_alice
     assert b.assign("s1", "ariadne") == VoiceSpec(("bf_alice",))
 
-    # Repo ariadne's home voice was NOT changed to bf_alice
-    # s2 starting in ariadne without a request gets ariadne's home voice (af_heart)
+    # The request left ariadne without a bf_alice home, so s2 gets the first pool voice.
     v2 = b.assign("s2", "ariadne")
     assert v2 == VoiceSpec(("af_heart",))
 
@@ -834,11 +831,9 @@ def test_unknown_or_unavailable_requested_voice_falls_back_to_rotation(tmp_path)
         active_seconds=60,
         available=lambda spec: "unavailable" not in spec.names,
     )
-    # Malformed string falls back
     v = b.assign("s1", "repo", requested="???invalid???")
     assert v == VoiceSpec(("af_heart",))
 
-    # Unavailable voice falls back
     v2 = b.assign("s2", "repo2", requested="unavailable")
     assert v2 == VoiceSpec(("am_michael",))
 
@@ -893,7 +888,7 @@ def test_pool_rotation_skips_reserved_voices(tmp_path):
 def test_a_freed_reserved_home_voice_is_never_handed_out_without_keryx_voice(tmp_path):
     path = tmp_path / "v.json"
     clock = Clock()
-    # State where ajsoftworks calls am_michael home (e.g. Heph previously running)
+    # ajsoftworks already calls am_michael home.
     path.write_text(
         json.dumps(
             {
@@ -908,12 +903,10 @@ def test_a_freed_reserved_home_voice_is_never_handed_out_without_keryx_voice(tmp
         active_seconds=60,
         reserved=("am_michael", "bf_emma"),
     )
-    # Worker starts in ajsoftworks without KERYX_VOICE: must NOT get am_michael
     worker = b.assign("worker-1", "ajsoftworks")
     assert worker != VoiceSpec(("am_michael",))
     assert worker == VoiceSpec(("af_heart",))
 
-    # Orchestrator session starts in ajsoftworks asking for am_michael: DOES get am_michael
     heph = b.assign("orchestrator", "ajsoftworks", requested="am_michael")
     assert heph == VoiceSpec(("am_michael",))
 
@@ -927,15 +920,11 @@ def test_a_reserved_voice_does_not_become_repo_home_when_requested(tmp_path):
         active_seconds=60,
         reserved=("am_michael", "bf_emma"),
     )
-    # A session explicitly asks for am_michael
     assert b.assign("orch", "newrepo", requested="am_michael") == VoiceSpec(("am_michael",))
-    # Repo home must NOT be am_michael
     assert "newrepo" not in b._home
 
-    # A subsequent worker without requested voice gets an unreserved pool voice
     worker = b.assign("w1", "newrepo")
     assert worker == VoiceSpec(("af_heart",))
-    # And now newrepo is homed in af_heart
     assert b._home["newrepo"][0] == b._index["af_heart"]
 
 
@@ -946,7 +935,6 @@ def test_holderless_call_avoids_reserved_voices(tmp_path):
         clock=Clock(),
         reserved=("am_michael", "bf_emma"),
     )
-    # Even if first is am_michael, holderless call returns an unreserved voice
     voice = b.assign("", "repo")
     assert "am_michael" not in voice.names
     assert "bf_emma" not in voice.names

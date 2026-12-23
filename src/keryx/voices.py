@@ -27,11 +27,11 @@ from keryx.procs import is_alive
 
 _VOICE_NAME = re.compile(r"^[a-z]{2}_[a-z0-9_]+$")
 
+log = logging.getLogger("keryx")
+
 # Kokoro v1.0's English voices graded C or better in its VOICES.md (research 2026-10). The
 # first ten have character portraits on klepsydra's fleet wall, so the first ten terminals
 # get them; those alternate accent and gender where the set allows, best grades first.
-log = logging.getLogger("keryx")
-
 POOL = (
     "af_heart",  # A
     "am_michael",  # C+
@@ -222,7 +222,8 @@ class VoiceBook:
         self._saved = float("-inf")
 
     def _ensure_spec(self, label: str) -> int | None:
-        """Ensure a voice spec for `label` is indexed in `self._specs` if valid and available."""
+        """The index of the voice `label` names, added to `self._specs` when it is one Kokoro has
+        and the catalogue lacks; None when it is not such a voice."""
         if label in self._index:
             return self._index[label]
         try:

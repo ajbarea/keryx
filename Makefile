@@ -1,4 +1,4 @@
-.PHONY: lint test mod-test docs docs-build
+.PHONY: lint zizmor actionlint test mod-test docs docs-build
 
 # The Claude Code and TypeScript builds the hooks module is tested and type-checked on, through
 # npx, so local runs and CI judge the same output. Mods need Claude Code 2.1.287 or later.
@@ -11,6 +11,12 @@ lint:                       ## ruff format --check, ruff check, ty, CITATION.cff
 	uv run ruff check .
 	uv run ty check
 	uv run --no-project --quiet --with cffconvert==2.0.0 cffconvert --validate -i CITATION.cff
+
+zizmor:                     ## zizmor security scan of .github/workflows/
+	uv run zizmor .github/workflows/
+
+actionlint:                 ## actionlint check of .github/workflows/
+	uv run actionlint
 
 test:                       ## Run the test suite with coverage
 	uv run pytest --cov=keryx --cov-branch --cov-report=term-missing
