@@ -51,8 +51,8 @@ Repo-specific facts the techne skills read. Logic lives in the skills; only fact
 ### do_not_run
 
 - `make docs`: interactive server
-- `bin/keryx` with `daemon`, `on`, `say`, `again`, `voice`, `voices` or `pronounce WORD SAYING`: start
-  the daemon or play audio through the PC's speakers
+- `bin/keryx` with `daemon`, `on`, `say`, `again`, `voice`, `voices`, `pronounce WORD SAYING`, `hook` or
+  `replay-hook`: start the daemon or play audio through the PC's speakers
 - `bin/keryx off`, `bin/keryx stop`: shut down or silence the daemon every session shares
 
 ## ci_audit
