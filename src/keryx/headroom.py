@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import subprocess
 import urllib.request
@@ -50,7 +51,7 @@ def model_loaded(host: str, model: str, fetch: Callable[[str], bytes] = _get) ->
     try:
         listed = json.loads(fetch(f"{host.rstrip('/')}/api/ps"))["models"]
         names = {m.get(key) for m in listed for key in ("name", "model")}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
         return False
     return model in names or f"{model}:latest" in names
 

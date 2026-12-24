@@ -569,7 +569,9 @@ def main(argv: list[str] | None = None) -> int:
             daemon.configure_logging(to_terminal=sys.stderr.isatty())
             return 0 if daemon.serve(cfg) else client.LOCK_BUSY_EXIT
         except Exception:
-            logging.getLogger("keryx").exception("the daemon failed")
+            logging.getLogger("keryx").exception(
+                "the daemon failed", extra={"event": "daemon.failed"}
+            )
             return 1
 
     print(__doc__, file=sys.stderr)

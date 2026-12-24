@@ -15,6 +15,7 @@ from typing import Protocol
 import numpy as np
 import soundfile as sf
 
+from keryx import applog
 from keryx.config import cache_dir
 from keryx.loudness import TARGET_LUFS, normalize
 from keryx.pronounce import PHONEMES_CLOSE, PHONEMES_OPEN
@@ -134,7 +135,13 @@ def open_session(ort, model: Path):
         # Loads the pip-installed CUDA/cuDNN libraries; without them only CPU remains.
         ort.preload_dlls()
     except Exception as exc:
-        log.warning("could not preload the CUDA libraries: %s", exc)
+        applog.event(
+            log,
+            logging.WARNING,
+            "voice.cuda_preload_failed",
+            f"could not preload the CUDA libraries: {exc}",
+            reason=str(exc),
+        )
     ort.set_default_logger_severity(3)
     options = ort.SessionOptions()
     options.log_severity_level = 3  # the CUDA provider warns about memcpy nodes on load
@@ -150,7 +157,13 @@ def open_session(ort, model: Path):
     except Exception as exc:
         if providers == ["CPUExecutionProvider"]:
             raise
-        log.warning("could not start on CUDA (%s); using the CPU", exc)
+        applog.event(
+            log,
+            logging.WARNING,
+            "voice.cuda_failed",
+            f"could not start on CUDA ({exc}); using the CPU",
+            reason=str(exc),
+        )
         return ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
 
 
@@ -169,11 +182,20 @@ class KokoroVoice:
         d = ensure_models()
         session = open_session(ort, d / MODEL)
         self.provider = session.get_providers()[0]
-        log.info("kokoro on %s", self.provider)
+        applog.event(
+            log, logging.INFO, "voice.loaded", f"kokoro on {self.provider}", provider=self.provider
+        )
         self._kokoro = Kokoro.from_session(for_kokoro(session, ort, self.provider), str(d / VOICES))
         chosen = default_voice(voice, self._kokoro.voices)
         if chosen != voice:
-            log.warning("voice %r is not available; using %s", voice, chosen)
+            applog.event(
+                log,
+                logging.WARNING,
+                "voice.unavailable",
+                f"voice {voice!r} is not available; using {chosen}",
+                asked=voice,
+                used=chosen,
+            )
         self.voice = VoiceSpec((chosen,))
         self.speed = speed
         self.loudness = loudness

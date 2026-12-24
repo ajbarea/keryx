@@ -13,21 +13,19 @@ there was a line to say again; `set_voice` answers whether a terminal was pinned
 from __future__ import annotations
 
 import contextlib
-import datetime
 import fcntl
 import http.client
 import json
 import logging
-import logging.handlers
 import os
+import re
 import socket
-import sys
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-from keryx import older, version
+from keryx import applog, older, version
 from keryx.client import read_all
 from keryx.config import Config, cache_dir, log_dir, move_old_logs, socket_path
 from keryx.headroom import gpu_free_mb, low_memory, mem_available_mb, model_loaded
@@ -43,33 +41,9 @@ from keryx.voices import SELECTABLE, VoiceBook, VoiceSpec, holder
 log = logging.getLogger("keryx")
 
 IDLE_EXIT_SECONDS = 4 * 3600
-LOG_BYTES = 1_000_000  # per file; one older file is kept
+LOG_BYTES = 1_000_000  # per file
+OLD_LOGS = 5  # files kept beside the current one
 VERSION = version()
-
-
-class PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
-    """A rotating log only its owner can read; replies are summarized there, not quoted."""
-
-    def _open(self):
-        fd = os.open(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        os.chmod(self.baseFilename, 0o600)  # a file from before this was kept private
-        return os.fdopen(fd, "a", encoding=self.encoding)
-
-
-class JsonLines(logging.Formatter):
-    """One JSON object per line: UTC time, level, logger, message, and a traceback if any."""
-
-    def format(self, record: logging.LogRecord) -> str:
-        when = datetime.datetime.fromtimestamp(record.created, datetime.UTC)
-        entry = {
-            "ts": when.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-            "level": record.levelname,
-            "logger": record.name,
-            "message": record.getMessage(),
-        }
-        if record.exc_info:
-            entry["exc"] = self.formatException(record.exc_info)
-        return json.dumps(entry)
 
 
 def log_path() -> Path:
@@ -78,23 +52,24 @@ def log_path() -> Path:
 
 def configure_logging(to_terminal: bool) -> None:
     """Log to the terminal in the foreground as plain lines, else to the bounded `daemon.log`
-    as JSON lines."""
-    if to_terminal:
-        handler: logging.Handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    else:
+    as JSON lines. `applog.py` writes both; it also logs the start, the stop and a crash."""
+    if not to_terminal:
         move_old_logs(("daemon.log", "daemon.log.1"))
-        handler = PrivateRotatingFileHandler(log_path(), maxBytes=LOG_BYTES, backupCount=1)
-        handler.setFormatter(JsonLines())
+    applog.setup(
+        "keryx",
+        VERSION,
+        file=False if to_terminal else log_path(),
+        stderr=to_terminal,
+        max_bytes=LOG_BYTES,
+        keep=OLD_LOGS,
+    )
     # The phonemizer warns on every sentence it cannot place a stress mark in. Its own level
     # cannot be set: importing it, which happens when Kokoro loads, resets it to WARNING.
-    handler.addFilter(lambda record: record.name != "phonemizer" or record.levelno >= logging.ERROR)
-    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    logging.getLogger("phonemizer").addFilter(errors_only)
 
-    def thread_failed(args: threading.ExceptHookArgs) -> None:
-        log.error("thread %s failed", args.thread and args.thread.name, exc_info=args.exc_value)
 
-    threading.excepthook = thread_failed
+def errors_only(record: logging.LogRecord) -> bool:
+    return record.levelno >= logging.ERROR
 
 
 def handle(
@@ -201,7 +176,14 @@ def handle(
             seconds = speaker.render(text, Path(path_str), voice)
             return {"ok": True, "seconds": seconds}
         except Exception as exc:
-            log.exception("could not render audio to %s", path_str)
+            applog.event(
+                log,
+                logging.ERROR,
+                "clip.render_failed",
+                f"could not render audio to {path_str}",
+                exc_info=True,
+                path=path_str,
+            )
             return {"ok": False, "error": str(exc)}
     return {"ok": False, "error": f"unknown op {op!r}"}
 
@@ -240,6 +222,15 @@ def one_at_a_time(fn: Callable[[], None]) -> Callable[[], None]:
     return once
 
 
+def warm_failure(address: str, exc: Exception) -> tuple[str, str]:
+    """Which server did not load the model, and why, for the log. An address may hold a login, and
+    the error repeats pieces of an address it cannot read, so then only its kind is said."""
+    login, _, rest = address.rpartition("@")
+    found = re.fullmatch(r"(?:https?://)?([\w.-]+|\[[\da-fA-F:]+\])(:\d{1,5})?/*", rest)
+    host = found[1] + (found[2] or "") if found else "an address that is not a plain host"
+    return host, type(exc).__name__ if login or not found else str(exc)
+
+
 def build_speaker(
     cfg: Config, state: dict | None = None
 ) -> tuple[Speaker, WindowsPlayer, Callable[[], None] | None]:
@@ -267,13 +258,29 @@ def build_speaker(
     def warm() -> None:
         assert client is not None
         if reason := gate():
-            log.info("not warming %s: %s", cfg.model, reason)
+            applog.event(
+                log,
+                logging.INFO,
+                "model.warm_skipped",
+                f"not warming {cfg.model}: {reason}",
+                model=cfg.model,
+                reason=reason,
+            )
             return
         warming.set()
         try:
             client.warm()
-        except (OSError, http.client.HTTPException) as exc:
-            log.warning("could not warm %s: %s", cfg.model, exc)
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            host, reason = warm_failure(cfg.ollama_host, exc)
+            applog.event(
+                log,
+                logging.WARNING,
+                "model.warm_failed",
+                f"could not warm {cfg.model} at {host}: {reason}",
+                model=cfg.model,
+                host=host,
+                reason=reason,
+            )
         finally:
             warming.clear()
 
@@ -281,12 +288,15 @@ def build_speaker(
         started = time.monotonic()
         line, path = spoken(text, client, gate)
         state["last_reply"] = path
-        log.info(
-            "shortened %d chars to %r (%s) in %.2fs",
-            len(text),
-            line,
-            path,
-            time.monotonic() - started,
+        seconds = time.monotonic() - started
+        applog.event(
+            log,
+            logging.INFO,
+            "reply.shortened",
+            f"shortened {len(text)} chars to {line!r} ({path}) in {seconds:.2f}s",
+            chars=len(text),
+            path=path,
+            duration_ms=round(seconds * 1000, 3),
         )
         return line
 
@@ -333,7 +343,13 @@ def serve(
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        log.info("another daemon already owns %s", sock_path)
+        applog.event(
+            log,
+            logging.INFO,
+            "daemon.already_running",
+            f"another daemon already owns {sock_path}",
+            socket=sock_path,
+        )
         lock.close()
         return False
     try:
@@ -362,7 +378,15 @@ def _serve_locked(
     os.chmod(sock_path, 0o600)
     server.listen(16)
     server.settimeout(poll)
-    log.info("listening on %s (voice=%s, model=%s)", sock_path, cfg.voice, cfg.model)
+    applog.event(
+        log,
+        logging.INFO,
+        "daemon.listening",
+        f"listening on {sock_path} (voice={cfg.voice}, model={cfg.model})",
+        socket=sock_path,
+        voice=cfg.voice,
+        model=cfg.model,
+    )
     last_activity = time.monotonic()
 
     def status() -> dict:
@@ -374,17 +398,23 @@ def _serve_locked(
         # the voice loaded, with no socket to quit): exit here. Saved after it: the quit finds
         # this socket listening.
         if not Config.load().enabled:
-            log.info("turned off while starting, exiting")
+            applog.event(log, logging.INFO, "daemon.off", "turned off while starting, exiting")
             return
         while True:
             try:
                 conn, _ = server.accept()
             except TimeoutError:
                 if speaker.idle() and time.monotonic() - last_activity > idle_exit:
-                    log.info("idle for %ds, exiting", idle_exit)
+                    applog.event(
+                        log,
+                        logging.INFO,
+                        "daemon.idle",
+                        f"idle for {idle_exit:.0f}s, exiting",
+                        limit_s=idle_exit,
+                    )
                     return
                 continue
-            last_activity = time.monotonic()
+            last_activity = began = time.monotonic()
             with conn:
                 conn.settimeout(5)
                 request: object = None
@@ -399,13 +429,29 @@ def _serve_locked(
                     reply = {"ok": False, "error": str(exc)}
                 except Exception as exc:
                     # One bad request must not take speech down for every session.
-                    log.exception("could not handle %s", request_summary(request))
+                    applog.event(
+                        log,
+                        logging.ERROR,
+                        "request.failed",
+                        f"could not handle {request_summary(request)}",
+                        exc_info=True,
+                        **request_facts(request),
+                    )
                     reply = {"ok": False, "error": str(exc)}
-                log.info("%s -> %s", request_summary(request), reply)
+                applog.event(
+                    log,
+                    logging.INFO if reply.get("ok") else logging.WARNING,
+                    "request.handled",
+                    f"{request_summary(request)} -> {reply}",
+                    **request_facts(request),
+                    outcome="success" if reply.get("ok") else "failure",
+                    **({"error": reply["error"]} if "error" in reply else {}),
+                    duration_ms=round((time.monotonic() - began) * 1000, 3),
+                )
                 with contextlib.suppress(OSError):
                     conn.sendall((json.dumps(reply) + "\n").encode())
             if reply.get("quit"):
-                log.info("quit requested")
+                applog.event(log, logging.INFO, "daemon.quit", "quit requested")
                 return
     finally:
         server.close()
@@ -433,3 +479,16 @@ def request_summary(request: object) -> str:
     # The Claude Code session id ties this line to the hook call that sent it.
     session = request.get("session")
     return f"{summary} session={session}" if session else summary
+
+
+def request_facts(request: object) -> dict[str, object]:
+    """The same as fields, for a reader that filters by them; the text itself is not logged."""
+    if not isinstance(request, dict):
+        return {}
+    facts: dict[str, object] = {"op": request.get("op")}
+    if request.get("text"):
+        facts["chars"] = len(str(request["text"]))
+    facts.update((k, request[k]) for k in ("source", "terminal") if request.get(k))
+    if request.get("session"):
+        facts["session_id"] = request["session"]
+    return facts

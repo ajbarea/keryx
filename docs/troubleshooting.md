@@ -6,8 +6,12 @@ description: What to check when keryx is silent, slow or speaking the wrong thin
 # Troubleshooting
 
 The daemon logs to `~/.local/state/keryx/log/daemon.log`, one JSON object per line. Check it first:
-`grep '"level": "ERROR"' ~/.local/state/keryx/log/daemon.log` lists the failures, and each
-request line names the Claude Code session that sent it (`session=<id>`).
+`grep -E '"level": ?"(WARN|WARNING|ERROR|CRITICAL)"' ~/.local/state/keryx/log/daemon.log` lists what
+went wrong. Most lines name their `event`, such as `clip.play_failed`, and a request's line names the
+Claude Code session that sent it (`session_id`). A log that cannot be written no longer stops the
+daemon; `daemon.stderr` beside it says why.
+
+`KERYX_LOG_LEVEL=debug` in the daemon's environment logs more.
 
 ## keryx says it needs uv
 

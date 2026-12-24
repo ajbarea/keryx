@@ -123,7 +123,7 @@ the next reply plays once a device is back.
 | `audio_dir` | `/mnt/c/Windows/Temp/keryx` | Where WAVs are written; must be on a Windows drive |
 
 The daemon logs to `~/.local/state/keryx/log/daemon.log`, one JSON object per line, readable only
-by you, and keeps one older file of about 1 MB. A log from an earlier version moves there from
+by you, and keeps five older files of about 1 MB each. A log from an earlier version moves there from
 `~/.cache/keryx/` the next time the daemon starts. Each plugin version runs in its own venv under `~/.cache/keryx/`;
 one whose checkout has been removed is deleted the next time keryx runs. The unversioned
 `~/.cache/keryx/venv` from 0.5.0 and earlier is never deleted by keryx; remove it by hand

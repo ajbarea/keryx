@@ -40,6 +40,7 @@ back to the default, and the daemon log names it; `speak_only` instead lets nobo
 | Variable | Effect |
 | --- | --- |
 | `KERYX_<FIELD>` | Overrides the setting of that name, one variable per field above |
+| `KERYX_LOG_LEVEL` | The least level the daemon logs, such as `debug`; `info` unless set |
 | `KERYX_VOICE` | In a session's environment, the voice that session asks for: its terminal holds it unless it already holds one, so a `keryx voice` pick stays. A face klepsydra gave the session outranks it ([design](design.md)). With `distinct_voices` off, each reply speaks in it. The daemon serves every session and takes its default voice from the file |
 | `XDG_CONFIG_HOME` | Moves the config directory; `config.json` and `pronounce.json` live in `$XDG_CONFIG_HOME/keryx` |
 | `XDG_CACHE_HOME` | Moves the cache directory; the daemon socket, `voices.json` and the venvs live in `$XDG_CACHE_HOME/keryx` |
@@ -56,7 +57,7 @@ An environment value is read as the type of its field. A boolean is true for `1`
 | --- | --- |
 | `~/.config/keryx/config.json` | The settings you changed |
 | `~/.config/keryx/pronounce.json` | Pronunciations |
-| `~/.local/state/keryx/log/daemon.log` | The daemon's log, one JSON object per line (`ts`, `level`, `logger`, `message`, `exc`), readable only by you; one older file of about 1 MB is kept |
+| `~/.local/state/keryx/log/daemon.log` | The daemon's log, one JSON object per line (`ts`, `level`, `event`, `message` and what the event is about), readable only by you; five older files of about 1 MB each are kept |
 | `~/.local/state/keryx/log/daemon.stderr` | What a dying daemon wrote to stderr (an import error, a native abort); the one before it is `daemon.stderr.1` |
 | `~/.cache/keryx/voices.json` | Which voice each repo was given |
 | `~/.cache/keryx/venv-<version>-<checksum>` | One venv per plugin version and checkout |

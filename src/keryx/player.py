@@ -27,6 +27,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Protocol
 
+from keryx import applog
+
 _PS_LOOP = r"""
 $ErrorActionPreference = 'Continue'
 $mciError = ''
@@ -209,7 +211,14 @@ class WindowsPlayer:
         """Play `wav` to its end; False if interrupted or it failed to start."""
         reply = self._send(f"play {windows_path(wav)}")
         if reply != "ok":
-            log.warning("could not play %s: %s", wav.name, reply)
+            applog.event(
+                log,
+                logging.WARNING,
+                "clip.play_failed",
+                f"could not play {wav.name}: {reply}",
+                clip=wav.name,
+                reply=reply,
+            )
             return False
         if interrupt.wait(max(0.0, seconds - EARLY)):
             self.stop()
@@ -219,10 +228,25 @@ class WindowsPlayer:
         while (mode := self._send("mode")) not in FINISHED:
             if not mode.startswith("ok") or mode.startswith("ok mci error"):
                 if not interrupt.is_set():  # a stop from elsewhere closes the clip
-                    log.warning("could not ask whether %s finished: %s", wav.name, mode)
+                    applog.event(
+                        log,
+                        logging.WARNING,
+                        "clip.state_unknown",
+                        f"could not ask whether {wav.name} finished: {mode}",
+                        clip=wav.name,
+                        reply=mode,
+                    )
                 break
             if time.monotonic() > deadline:
-                log.warning("%s still %s %.1fs past its end; stopped", wav.name, mode[3:], OVERRUN)
+                applog.event(
+                    log,
+                    logging.WARNING,
+                    "clip.overran",
+                    f"{wav.name} still {mode[3:]} {OVERRUN:.1f}s past its end; stopped",
+                    clip=wav.name,
+                    mode=mode[3:],
+                    seconds=seconds,
+                )
                 self.stop()
                 break
             if interrupt.wait(POLL):
@@ -240,7 +264,14 @@ class WindowsPlayer:
         self._ducked = True
         reply = self._send(self._duck)
         if (" disabled: " in reply or " failed: " in reply) and not self._warned:
-            log.warning("could not duck other apps: %s", reply.split(": ", 1)[1])
+            reason = reply.split(": ", 1)[1]
+            applog.event(
+                log,
+                logging.WARNING,
+                "audio.duck_failed",
+                f"could not duck other apps: {reason}",
+                reason=reason,
+            )
             self._warned = True
 
     def unduck(self) -> None:

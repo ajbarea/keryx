@@ -1,9 +1,14 @@
 # IMPL
 
-## Figures, phase 2 (ajbarea/techne#528) ✅
+## Branch feat/shared-logger-654: the daemon logs through techne's shared logger (ajbarea/techne#654)
 
-#126 merged and deployed 12-07: diagrams redrawn with techne's figure system. Live after deploy, 1920 + 390, both schemes, three loads: each figure draws at or before first paint, shift after 600 ms about 0, pulse p95 16.7-16.8 ms (4x-slowed phone too).
-Shots: briefing shots/2026-12-07/mermaid-p2-figures.
+- `src/keryx/applog.py` is techne's copy: never edit it here, run techne's `sync_logger.py` instead.
+- `daemon.configure_logging` sets it up; the daemon, player, speaker and voice name their events. `config.py` and
+  `voices.py` still use plain calls (`event` is null): hooks import them, and applog adds about 2.5 ms to an import.
+  So do the debug lines and the `audio_dir` warning.
+- klepsydra reads two messages word for word: `quit requested`, and a line that starts `say`/`stop` and ends in the
+  session. Tests hold both.
+- Verify: `make lint`, `make test`. A daemon started with no `powershell.exe` on PATH makes no sound; `render` requests exercise it.
 
 ## Current: CITATION.cff for Zenodo (#106)
 
