@@ -1,3 +1,4 @@
+import http.client
 import threading
 import time
 from collections.abc import Callable
@@ -941,6 +942,47 @@ def test_handle_render_unknown_voice():
     assert reply == {"ok": False, "error": "unknown voice 'zz_nope'"}
 
 
+@pytest.mark.parametrize(
+    ("address", "host"),
+    [
+        ("http://tester:hunter2@localhost", "localhost"),
+        ("tester/hunter2@localhost", "localhost"),
+        ("http://tester:hunter2@localhost:x", "an address that is not a plain host"),
+        ("http://tester:hunter2", "an address that is not a plain host"),
+    ],
+)
+def test_a_failed_warm_names_the_server_and_no_login(address, host):
+    from keryx.daemon import warm_failure
+    from keryx.summarize import OllamaClient
+
+    with pytest.raises((OSError, http.client.HTTPException, ValueError)) as failed:
+        OllamaClient("m", address).warm()
+    said = warm_failure(address, failed.value)
+    assert said == (host, type(failed.value).__name__)
+
+
+@pytest.mark.parametrize(
+    ("address", "said"),
+    [
+        ("http://localhost:11434/", ("localhost:11434", "refused")),
+        ("http://[::1]:11434", ("[::1]:11434", "refused")),
+        ("http://tester:hunter2@localhost:1", ("localhost:1", "OSError")),
+        ("http://localhost:1/hunter2", ("an address that is not a plain host", "OSError")),
+    ],
+)
+def test_a_failed_warm_says_why_when_the_address_is_plain(address, said):
+    from keryx.daemon import warm_failure
+
+    assert warm_failure(address, OSError("refused")) == said
+
+
+def test_an_address_nobody_can_read_counts_as_no_loaded_model():
+    from keryx.headroom import model_loaded
+
+    # Raised, its text would reach the log with the login in it.
+    assert model_loaded("http://tester:hunter2@localhost", "m") is False
+
+
 def test_handle_render_failure_logged():
     sp = FakeSpeaker()
     sp.fail_render = True
@@ -957,13 +999,14 @@ def test_the_daemon_never_takes_a_sessions_voice_as_its_default(tmp_path, monkey
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setenv("KERYX_VOICE", "bf_emma")
     monkeypatch.setenv("TRACEPARENT", f"00-{'a' * 32}-{'b' * 16}-01")
+    monkeypatch.setenv("TRACESTATE", "vendor=1")
     monkeypatch.setenv("KERYX_SPEED", "1.3")
     seen = {}
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(kw))
     client.spawn()
     assert "KERYX_VOICE" not in seen["env"]
     # Or every later session's lines would carry this one's trace id.
-    assert "TRACEPARENT" not in seen["env"]
+    assert not {"TRACEPARENT", "TRACESTATE"} & seen["env"].keys()
     assert seen["env"]["KERYX_SPEED"] == "1.3"
 
 

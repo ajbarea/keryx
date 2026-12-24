@@ -18,6 +18,7 @@ import http.client
 import json
 import logging
 import os
+import re
 import socket
 import threading
 import time
@@ -221,6 +222,15 @@ def one_at_a_time(fn: Callable[[], None]) -> Callable[[], None]:
     return once
 
 
+def warm_failure(address: str, exc: Exception) -> tuple[str, str]:
+    """Which server did not load the model, and why, for the log. An address may hold a login, and
+    the error repeats pieces of an address it cannot read, so then only its kind is said."""
+    login, _, rest = address.rpartition("@")
+    found = re.fullmatch(r"(?:https?://)?([\w.-]+|\[[\da-fA-F:]+\])(:\d{1,5})?/*", rest)
+    host = found[1] + (found[2] or "") if found else "an address that is not a plain host"
+    return host, type(exc).__name__ if login or not found else str(exc)
+
+
 def build_speaker(
     cfg: Config, state: dict | None = None
 ) -> tuple[Speaker, WindowsPlayer, Callable[[], None] | None]:
@@ -260,14 +270,16 @@ def build_speaker(
         warming.set()
         try:
             client.warm()
-        except (OSError, http.client.HTTPException) as exc:
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            host, reason = warm_failure(cfg.ollama_host, exc)
             applog.event(
                 log,
                 logging.WARNING,
                 "model.warm_failed",
-                f"could not warm {cfg.model}: {exc}",
+                f"could not warm {cfg.model} at {host}: {reason}",
                 model=cfg.model,
-                reason=str(exc),
+                host=host,
+                reason=reason,
             )
         finally:
             warming.clear()
