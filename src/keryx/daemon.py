@@ -267,7 +267,6 @@ def build_speaker(
                 "model.warm_failed",
                 f"could not warm {cfg.model}: {exc}",
                 model=cfg.model,
-                host=cfg.ollama_host,
                 reason=str(exc),
             )
         finally:

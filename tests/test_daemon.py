@@ -491,6 +491,31 @@ def test_the_daemon_log_is_private_and_bounded(tmp_path, monkeypatch, clean_logg
     assert not log.with_name("daemon.log.6").exists()
 
 
+def test_in_the_foreground_the_lines_are_plain_and_there_is_no_file(
+    tmp_path, monkeypatch, capsys, clean_logging
+):
+    import logging
+
+    from keryx import daemon
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    daemon.configure_logging(to_terminal=True)
+    logging.getLogger("keryx").warning("could not play it")
+    assert "WARN  keryx: could not play it" in capsys.readouterr().err
+    assert not (tmp_path / "keryx").exists()
+
+
+def test_a_spawned_daemon_repeats_no_line_on_stderr(tmp_path, monkeypatch, capsys, clean_logging):
+    import logging
+
+    from keryx import daemon
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    daemon.configure_logging(to_terminal=False)
+    logging.getLogger("keryx").warning("could not play it")
+    assert capsys.readouterr().err == ""
+
+
 def test_phonemizer_warnings_stay_out_of_the_log(tmp_path, monkeypatch, clean_logging):
     import logging
 
@@ -931,11 +956,14 @@ def test_the_daemon_never_takes_a_sessions_voice_as_its_default(tmp_path, monkey
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setenv("KERYX_VOICE", "bf_emma")
+    monkeypatch.setenv("TRACEPARENT", f"00-{'a' * 32}-{'b' * 16}-01")
     monkeypatch.setenv("KERYX_SPEED", "1.3")
     seen = {}
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(kw))
     client.spawn()
     assert "KERYX_VOICE" not in seen["env"]
+    # Or every later session's lines would carry this one's trace id.
+    assert "TRACEPARENT" not in seen["env"]
     assert seen["env"]["KERYX_SPEED"] == "1.3"
 
 

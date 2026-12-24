@@ -32,6 +32,10 @@ def send(request: dict, sock_path: Path | None = None, timeout: float = 5.0) -> 
         return json.loads(read_all(s) or b"{}")
 
 
+# Variables that belong to the session that starts the daemon, not to the daemon.
+ONE_SESSIONS_OWN = {"KERYX_VOICE", "TRACEPARENT", "TRACESTATE"}
+
+
 def spawn() -> subprocess.Popen:
     """Start a detached daemon that outlives the hook process.
 
@@ -57,8 +61,9 @@ def spawn() -> subprocess.Popen:
             start_new_session=True,
             cwd="/",  # don't pin the session's working directory for hours
             # KERYX_VOICE in a session names that session's voice, sent with each request;
-            # the daemon serves every session, so its default comes from the config file.
-            env={k: v for k, v in os.environ.items() if k != "KERYX_VOICE"},
+            # the daemon serves every session, so its default comes from the config file. It
+            # outlives the trace it was started in, whose id would be on every session's lines.
+            env={k: v for k, v in os.environ.items() if k not in ONE_SESSIONS_OWN},
         )
     finally:
         os.close(fd)

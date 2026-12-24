@@ -5,6 +5,7 @@
 - `src/keryx/applog.py` is techne's copy: never edit it here, run techne's `sync_logger.py` instead.
 - `daemon.configure_logging` sets it up; the daemon, player, speaker and voice name their events. `config.py` and
   `voices.py` still use plain calls (`event` is null): hooks import them, and applog adds about 2.5 ms to an import.
+  So do the debug lines and the `audio_dir` warning.
 - klepsydra reads two messages word for word: `quit requested`, and a line that starts `say`/`stop` and ends in the
   session. Tests hold both.
 - Verify: `make lint`, `make test`. A daemon started with no `powershell.exe` on PATH makes no sound; `render` requests exercise it.

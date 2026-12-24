@@ -181,6 +181,21 @@ class FlakyPlayer(FakePlayer):
         return super().play(wav, seconds, interrupt)
 
 
+def test_a_line_that_cannot_be_said_is_logged_with_whose_it_was(tmp_path, caplog):
+    sp = Speaker(lambda t: t, BrokenVoice(), FakePlayer(), tmp_path)
+    sp.submit(Utterance("First.", session="s1", terminal="9:1", source="demo"))
+    wait_idle(sp)
+    sp.close()
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "clip.synth_failed"]
+    assert record.exc_info
+    assert record.fields == {
+        "kind": "reply",
+        "source": "demo",
+        "session_id": "s1",
+        "terminal": "9:1",
+    }
+
+
 def test_a_synthesis_error_does_not_silence_later_speech(tmp_path):
     player = FakePlayer()
     sp = Speaker(lambda t: t, BrokenVoice(), player, tmp_path)
