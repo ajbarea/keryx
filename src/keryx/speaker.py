@@ -23,6 +23,7 @@ from typing import Protocol
 
 import numpy as np
 
+from keryx import applog
 from keryx.config import volume_reader
 from keryx.loudness import apply_volume
 from keryx.player import Player
@@ -231,7 +232,7 @@ class Speaker:
             try:
                 line = self._shorten(utt.text)
             except Exception:
-                log.exception("could not shorten %r", utt.text[:80])
+                failed("reply.shorten_failed", f"could not shorten {utt.text[:80]!r}", utt)
                 line = ""
             with self._cond:
                 if utt.cancelled.is_set():
@@ -295,7 +296,7 @@ class Speaker:
                 if self._replies is not None and utt.kind == "reply":
                     self._replies.save(utt.session, said)
             except Exception:
-                log.exception("could not synthesize %r", utt.text[:80])
+                failed("clip.synth_failed", f"could not synthesize {utt.text[:80]!r}", utt)
             finally:
                 self._play_q.put(_Clip(utt))
         self._play_q.put(None)
@@ -318,7 +319,7 @@ class Speaker:
             wav = self._audio_dir / slot_name(next(self._slots))
             seconds = write_wav(wav, samples, rate)
         except Exception:
-            log.exception("could not synthesize %r", sentence[:80])
+            failed("clip.synth_failed", f"could not synthesize {sentence[:80]!r}", utt)
             return None
         levels: list[float] = []
         if self._signal is not None:
@@ -372,7 +373,7 @@ class Speaker:
             try:
                 heard = self._player.play(wav, item.seconds, utt.cancelled)
             except Exception:
-                log.exception("could not play %s", wav)
+                failed("clip.play_failed", f"could not play {wav}", utt)
                 heard = None
             if not heard and self._signal is not None:
                 self._signal.clear(utt)  # cut off or failed; a finished clip's file just ages out
@@ -404,7 +405,27 @@ class Speaker:
         try:
             step()
         except Exception:
-            log.exception("could not change other apps' volume")
+            applog.event(
+                log,
+                logging.ERROR,
+                "audio.volume_failed",
+                "could not change other apps' volume",
+                exc_info=True,
+            )
+
+
+def failed(event: str, message: str, utt: Utterance) -> None:
+    """Log the exception being handled, with whose line it cost."""
+    facts = {"source": utt.source, "session_id": utt.session, "terminal": utt.terminal}
+    applog.event(
+        log,
+        logging.ERROR,
+        event,
+        message,
+        exc_info=True,
+        kind=utt.kind,
+        **{k: v for k, v in facts.items() if v},
+    )
 
 
 def _owned(utt: Utterance, session: str, terminal: str) -> bool:

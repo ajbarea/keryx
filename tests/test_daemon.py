@@ -444,15 +444,24 @@ def test_a_stop_that_does_not_interrupt_still_records_the_prompt():
 
 
 @pytest.fixture
-def clean_logging():
+def clean_logging(monkeypatch):
+    """Let one test set the logger up as a fresh daemon does, then take it all down again."""
+    import atexit
     import logging
+    import sys
     import threading
+
+    from keryx import applog, daemon
 
     root = logging.getLogger()
     before = root.handlers[:], root.level
-    hook = threading.excepthook
+    hooks = sys.excepthook, threading.excepthook
+    monkeypatch.setattr(applog, "_current", None)
     yield
-    threading.excepthook = hook
+    sys.excepthook, threading.excepthook = hooks
+    if applog._current is not None:
+        atexit.unregister(applog._current._goodbye)
+    logging.getLogger("phonemizer").removeFilter(daemon.errors_only)
     for h in root.handlers[:]:
         if h not in before[0]:
             root.removeHandler(h)
@@ -471,13 +480,15 @@ def test_the_daemon_log_is_private_and_bounded(tmp_path, monkeypatch, clean_logg
     log.parent.mkdir(parents=True)
     log.write_text("old\n")
     log.chmod(0o644)  # left by a version that wrote it world-readable
-    monkeypatch.setattr(daemon, "LOG_BYTES", 400)
+    monkeypatch.setattr(daemon, "LOG_BYTES", 1000)
     daemon.configure_logging(to_terminal=False)
     for i in range(30):
         logging.getLogger("keryx").info("line %d %s", i, "x" * 40)
-    for f in (log, log.with_name("daemon.log.1")):
+    kept = [log, *(log.with_name(f"daemon.log.{n}") for n in range(1, 6))]
+    for f in kept:
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
-    assert log.stat().st_size < 1000 and not log.with_name("daemon.log.2").exists()
+        assert f.stat().st_size <= 1000
+    assert not log.with_name("daemon.log.6").exists()
 
 
 def test_phonemizer_warnings_stay_out_of_the_log(tmp_path, monkeypatch, clean_logging):
@@ -513,6 +524,7 @@ def test_a_spawned_daemon_keeps_what_it_writes_to_stderr_in_a_private_file(tmp_p
     assert (err.parent / "daemon.stderr.1").read_text() == "from the last daemon\n"
 
 
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_a_thread_that_dies_is_logged(tmp_path, monkeypatch, clean_logging):
     import threading
 
@@ -544,11 +556,15 @@ def test_the_daemon_log_is_json_lines(tmp_path, monkeypatch, clean_logging):
     except ValueError:
         logging.getLogger("keryx").exception("could not synthesize %r", "Done.")
     lines = (tmp_path / "keryx" / "log" / "daemon.log").read_text().splitlines()
-    first, second = (json.loads(line) for line in lines)
-    assert first["level"] == "WARNING" and first["logger"] == "keryx"
+    start, first, second = (json.loads(line) for line in lines)
+    assert start["event"] == "process.start"
+    assert (start["service"], start["version"]) == ("keryx", daemon.VERSION)
+    assert start["run_id"] == first["run_id"] == second["run_id"]
+    assert first["level"] == "WARN" and first["target"] == "keryx"
     assert first["message"] == "could not play slot3.wav: mci error 326"
     assert first["ts"].endswith("Z") and "T" in first["ts"]
-    assert second["level"] == "ERROR" and "ValueError: bad wav" in second["exc"]
+    assert second["level"] == "ERROR" and second["exception.type"] == "ValueError"
+    assert "ValueError: bad wav" in second["exception.stacktrace"]
 
 
 def test_logs_from_the_old_cache_folder_move_to_the_state_folder(
@@ -596,8 +612,8 @@ def test_a_line_that_cannot_be_encoded_is_still_written(tmp_path, monkeypatch, c
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     daemon.configure_logging(to_terminal=False)
     logging.getLogger("keryx").warning("odd text %s", "\udcff")
-    [line] = (tmp_path / "keryx" / "log" / "daemon.log").read_text().splitlines()
-    assert json.loads(line)["message"] == "odd text \udcff"
+    _, line = (tmp_path / "keryx" / "log" / "daemon.log").read_text().splitlines()
+    assert json.loads(line)["message"] == "odd text \\udcff"
 
 
 def test_a_spawn_brings_the_old_crash_file_over_before_rotating(tmp_path, monkeypatch):
@@ -651,6 +667,42 @@ def test_a_request_line_names_its_session():
     request = {"op": "say", "text": "Done.", "source": "stop", "session": "0b1e5b4e"}
     assert daemon.request_summary(request) == "say stop 5 chars session=0b1e5b4e"
     assert daemon.request_summary({"op": "ping"}) == "ping  0 chars"
+    assert daemon.request_facts(request) == {
+        "op": "say",
+        "chars": 5,
+        "source": "stop",
+        "session_id": "0b1e5b4e",
+    }
+    assert daemon.request_facts({"op": "ping"}) == {"op": "ping"}
+    assert daemon.request_facts(["not", "a", "request"]) == {}
+
+
+def test_a_refused_request_is_a_warning_that_says_why(tmp_path, monkeypatch, clean_logging):
+    import json
+
+    from keryx import daemon
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    daemon.configure_logging(to_terminal=False)
+    sock = tmp_path / "k.sock"
+    _, t = start_daemon(sock, idle_exit=30)
+    client.send({"op": "say", "text": "All tests pass.", "session": "s1", "source": "r"}, sock)
+    client.send({"op": "say", "text": " ", "session": "s1"}, sock)
+    client.send({"op": "quit"}, sock)
+    t.join(3)
+    text = (tmp_path / "keryx" / "log" / "daemon.log").read_text()
+    lines = [json.loads(line) for line in text.splitlines()]
+    said, refused = (x for x in lines if x.get("op") == "say")
+    assert said["event"] == refused["event"] == "request.handled"
+    assert (said["level"], said["outcome"]) == ("INFO", "success")
+    assert (said["session_id"], said["source"], said["chars"]) == ("s1", "r", 15)
+    assert said["duration_ms"] >= 0 and "error" not in said
+    assert (refused["level"], refused["outcome"]) == ("WARN", "failure")
+    assert refused["error"] == "empty text"
+    assert "All tests pass" not in text
+    # klepsydra finds the quit by these exact words, and a say by the start of its message.
+    assert lines[-1]["event"] == "daemon.quit" and lines[-1]["message"] == "quit requested"
+    assert said["message"] == "say r 15 chars session=s1 -> {'ok': True}"
 
 
 def say(reply_prompt):
