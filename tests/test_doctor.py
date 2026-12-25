@@ -47,8 +47,8 @@ def lines(found):
     return {c.name: c.status for c in found}
 
 
-def test_all_present():
-    found = doctor.checks(Config(), which=which_all, fetch=fetch_ok, server_env=env_tuned)
+def test_all_present(shipped):
+    found = doctor.checks(shipped, which=which_all, fetch=fetch_ok, server_env=env_tuned)
     assert lines(found) == {
         "uv": "ok",
         "powershell.exe": "ok",

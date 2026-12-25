@@ -1079,4 +1079,4 @@ def test_no_default_names_the_live_daemons_folder_or_server(shipped):
     folders = (Config().audio_dir, Config.load().audio_dir, doctor.DEFAULT_AUDIO_DIR)
     assert shipped.audio_dir not in folders
     hosts = (Config().ollama_host, Config.load().ollama_host, OllamaClient("m").host)
-    assert shipped.ollama_host not in hosts
+    assert set(hosts) == {"http://[::1]:9"}

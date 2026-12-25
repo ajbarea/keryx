@@ -14,6 +14,7 @@ SHIPPED = Config()
 NOT_LIVE = {
     SHIPPED.audio_dir: "/mnt/z/keryx-tests",
     SHIPPED.ollama_host: "http://[::1]:9",
+    OllamaClient("").host: "http://[::1]:9",  # its own default, the same today
 }
 Config.audio_dir = NOT_LIVE[Config.audio_dir]
 Config.ollama_host = NOT_LIVE[Config.ollama_host]
