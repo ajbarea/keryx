@@ -47,8 +47,8 @@ def lines(found):
     return {c.name: c.status for c in found}
 
 
-def test_all_present():
-    found = doctor.checks(Config(), which=which_all, fetch=fetch_ok, server_env=env_tuned)
+def test_all_present(shipped):
+    found = doctor.checks(shipped, which=which_all, fetch=fetch_ok, server_env=env_tuned)
     assert lines(found) == {
         "uv": "ok",
         "powershell.exe": "ok",
@@ -107,6 +107,11 @@ def test_untagged_model_matches_latest():
 def test_no_model_skips_ollama():
     found = doctor.checks(Config(model=""), which=which_all, fetch=fetch_down)
     assert lines(found)["ollama"] == "n/a" and lines(found)["model"] == "n/a"
+
+
+def test_the_shipped_audio_dir_is_on_a_windows_drive(shipped):
+    found = doctor.checks(shipped, which=which_all, fetch=fetch_ok, server_env=env_none)
+    assert lines(found)["audio-dir"] == "ok"
 
 
 def test_audio_dir_off_a_windows_drive():

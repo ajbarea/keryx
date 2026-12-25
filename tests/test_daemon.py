@@ -279,7 +279,7 @@ def test_daemon_turned_off_while_starting_exits_before_listening(tmp_path, monke
     monkeypatch.setattr(daemon, "build_speaker", lambda cfg, *_: (sp, player, None))
     sock = tmp_path / "k.sock"
     started = time.monotonic()
-    serve(Config(), sock, idle_exit=30, poll=0.05)
+    serve(Config(audio_dir=str(tmp_path / "audio")), sock, idle_exit=30, poll=0.05)
     assert time.monotonic() - started < 5  # exited, not idled out
     assert not sock.exists()
     assert sp.closed and player.closed
@@ -746,7 +746,7 @@ def test_set_voice_refuses_a_selectable_voice_this_kokoro_lacks():
     assert reply["ok"] is False and "available" in reply["error"]
 
 
-def test_build_speaker_hands_keep_alive_to_the_summarizer(monkeypatch):
+def test_build_speaker_hands_keep_alive_to_the_summarizer(tmp_path, monkeypatch):
     from keryx import daemon
 
     seen = {}
@@ -756,7 +756,9 @@ def test_build_speaker_hands_keep_alive_to_the_summarizer(monkeypatch):
             seen.update(kw)
 
     monkeypatch.setattr(daemon, "OllamaClient", Recorder)
-    speaker, _player, _warm = daemon.build_speaker(Config(keep_alive="90s"))
+    speaker, _player, _warm = daemon.build_speaker(
+        Config(keep_alive="90s", audio_dir=str(tmp_path / "audio"))
+    )
     speaker.close()
     assert seen["keep_alive"] == "90s"
 
@@ -1068,3 +1070,13 @@ def test_every_line_of_a_session_is_in_the_face_its_record_names(tmp_path, monke
     assert say(one, voice="am_michael") == "bm_george"
     (fleet / f"{two}.json").write_text('{"face": "af_nova"}')
     assert say(two) == "af_nova", "the same terminal after /clear"
+
+
+def test_no_default_names_the_live_daemons_folder_or_server(shipped):
+    from keryx import doctor
+    from keryx.summarize import OllamaClient
+
+    folders = (Config().audio_dir, Config.load().audio_dir, doctor.DEFAULT_AUDIO_DIR)
+    assert shipped.audio_dir not in folders
+    hosts = (Config().ollama_host, Config.load().ollama_host, OllamaClient("m").host)
+    assert set(hosts) == {"http://[::1]:9"}

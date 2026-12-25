@@ -322,10 +322,8 @@ def test_an_audio_dir_too_long_for_mci_is_reported_at_start(tmp_path, caplog, mo
     assert "too long for Windows' MCI" in caplog.text
 
 
-def test_the_default_audio_dir_fits_mci():
-    from keryx.config import Config
-
-    default = player_mod.windows_path(Path(Config().audio_dir) / "keryx-0.wav")
+def test_the_default_audio_dir_fits_mci(shipped):
+    default = player_mod.windows_path(Path(shipped.audio_dir) / "keryx-0.wav")
     assert len(default) < player_mod.MCI_PATH_LIMIT
 
 
