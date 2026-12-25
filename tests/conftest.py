@@ -8,10 +8,12 @@ from keryx.summarize import OllamaClient
 # Two defaults are the live daemon's own: the audio folder, where a player writes its ducker, a
 # speaker its clips, and an exiting daemon deletes them; and the Ollama server, whose model
 # `keryx off` unloads. A test gets others, before any module reads them: a folder on a Windows
-# drive, as the doctor wants, that is not there, and a port nothing answers on.
+# drive, as the doctor wants, that is not there, and a port nothing answers on (at ::1, which
+# refuses at once; WSL's mirrored network lets a call to a closed port of 127.0.0.1 hang).
+SHIPPED = Config()
 NOT_LIVE = {
-    Config().audio_dir: "/mnt/z/keryx-tests",
-    Config().ollama_host: "http://localhost:9",
+    SHIPPED.audio_dir: "/mnt/z/keryx-tests",
+    SHIPPED.ollama_host: "http://[::1]:9",
 }
 Config.audio_dir = NOT_LIVE[Config.audio_dir]
 Config.ollama_host = NOT_LIVE[Config.ollama_host]
@@ -19,6 +21,12 @@ for _made in (Config.__init__, OllamaClient.__init__):
     _made.__defaults__ = tuple(
         NOT_LIVE.get(d, d) if isinstance(d, str) else d for d in _made.__defaults__ or ()
     )
+
+
+@pytest.fixture
+def shipped():
+    """The settings keryx ships with, to check. Nothing is started with them."""
+    return SHIPPED
 
 
 @pytest.fixture(autouse=True, scope="session")

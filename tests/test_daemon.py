@@ -1072,11 +1072,11 @@ def test_every_line_of_a_session_is_in_the_face_its_record_names(tmp_path, monke
     assert say(two) == "af_nova", "the same terminal after /clear"
 
 
-def test_no_default_names_the_live_daemons_folder_or_server():
+def test_no_default_names_the_live_daemons_folder_or_server(shipped):
     from keryx import doctor
     from keryx.summarize import OllamaClient
 
-    live = "/mnt/c/Windows/Temp/keryx"
-    assert live not in (Config().audio_dir, Config.load().audio_dir, doctor.DEFAULT_AUDIO_DIR)
+    folders = (Config().audio_dir, Config.load().audio_dir, doctor.DEFAULT_AUDIO_DIR)
+    assert shipped.audio_dir not in folders
     hosts = (Config().ollama_host, Config.load().ollama_host, OllamaClient("m").host)
-    assert not [h for h in hosts if "11434" in h]
+    assert shipped.ollama_host not in hosts

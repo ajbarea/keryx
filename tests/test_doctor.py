@@ -109,6 +109,11 @@ def test_no_model_skips_ollama():
     assert lines(found)["ollama"] == "n/a" and lines(found)["model"] == "n/a"
 
 
+def test_the_shipped_audio_dir_is_on_a_windows_drive(shipped):
+    found = doctor.checks(shipped, which=which_all, fetch=fetch_ok, server_env=env_none)
+    assert lines(found)["audio-dir"] == "ok"
+
+
 def test_audio_dir_off_a_windows_drive():
     found = doctor.checks(
         Config(audio_dir="/tmp/keryx"), which=which_all, fetch=fetch_ok, server_env=env_none
