@@ -16,10 +16,12 @@ def contents(folder: Path) -> dict[str, bytes]:
 def test_a_suite_started_from_a_hook_leaves_that_repository_alone(tmp_path):
     named = tmp_path / "named"
     git = ["git", "-C", str(named), "-c", "user.name=t", "-c", "user.email=t@example.com"]
-    subprocess.run(["git", "init", "-q", "-b", "main", str(named)], check=True)
+    # Not left to the fixture under test: without it, a hook's repository would get this commit.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "init", "-q", "-b", "main", str(named)], check=True, env=env)
     (named / "kept.txt").write_text("kept\n")
-    subprocess.run([*git, "add", "-A"], check=True)
-    subprocess.run([*git, "commit", "-qm", "kept"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True, env=env)
+    subprocess.run([*git, "commit", "-qm", "kept"], check=True, env=env)
     before = contents(named)
 
     # The object folder too: a fixture that drops only the first three still writes there.
@@ -32,7 +34,7 @@ def test_a_suite_started_from_a_hook_leaves_that_repository_alone(tmp_path):
     options = ["-q", "-p", "no:cacheprovider", f"--basetemp={tmp_path / 'child'}"]
     done = subprocess.run(
         [sys.executable, "-m", "pytest", *options, str(HERE / "test_hook.py")],
-        env={**os.environ, **hook},
+        env=env | hook,
         capture_output=True,
         text=True,
         timeout=300,

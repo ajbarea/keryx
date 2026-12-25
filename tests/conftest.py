@@ -5,6 +5,8 @@ import pytest
 
 from keryx import daemon
 from keryx.config import Config
+from keryx.player import WindowsPlayer
+from keryx.speaker import Speaker
 
 LIVE_AUDIO = Path(Config().audio_dir)  # where the user's own daemon keeps its clips
 
@@ -21,17 +23,24 @@ def no_inherited_git():
 
 
 @pytest.fixture(autouse=True)
-def live_audio_is_never_cleaned(monkeypatch):
-    """A daemon that exits deletes its clips from `audio_dir`, by default the live daemon's. The
-    check stands here, not in the daemon: one in the code under test would break along with it."""
-    remove = daemon.remove_slots
+def live_audio_is_never_touched(monkeypatch):
+    """`audio_dir` is by default the live daemon's: a player writes its ducker there, a speaker its
+    clips, and a daemon that exits deletes them. The check stands here, not in the code under test,
+    where it would break along with it."""
 
-    def checked(audio_dir):
-        if Path(audio_dir) == LIVE_AUDIO:
-            pytest.fail(f"a test's daemon would delete the live clips in {audio_dir}")
-        remove(audio_dir)
+    def guard(owner, name):
+        real = getattr(owner, name)
 
-    monkeypatch.setattr(daemon, "remove_slots", checked)
+        def checked(*args, **kwargs):
+            if any(isinstance(a, Path) and a == LIVE_AUDIO for a in (*args, *kwargs.values())):
+                pytest.fail(f"{name} was given the live audio folder, {LIVE_AUDIO}")
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, checked)
+
+    guard(daemon, "remove_slots")
+    guard(WindowsPlayer, "__init__")
+    guard(Speaker, "__init__")
 
 
 @pytest.fixture(autouse=True)
