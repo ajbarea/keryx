@@ -1,5 +1,11 @@
 # IMPL
 
+## Branch test/no-live-targets: no test can reach real files
+
+- **Slice** (test setup only): `tests/conftest.py` drops inherited `GIT_*` variables and fails a test whose daemon would clean the live audio folder.
+- **Verify**: `uv run pytest tests/test_git_environment.py tests/test_daemon.py`
+- **Next**: PR, a fresh Opus review until one is clean, merge.
+
 ## Branch feat/shared-logger-654: the daemon logs through techne's shared logger (ajbarea/techne#654)
 
 - `src/keryx/applog.py` is techne's copy: never edit it here, run techne's `sync_logger.py` instead.

@@ -279,7 +279,7 @@ def test_daemon_turned_off_while_starting_exits_before_listening(tmp_path, monke
     monkeypatch.setattr(daemon, "build_speaker", lambda cfg, *_: (sp, player, None))
     sock = tmp_path / "k.sock"
     started = time.monotonic()
-    serve(Config(), sock, idle_exit=30, poll=0.05)
+    serve(Config(audio_dir=str(tmp_path / "audio")), sock, idle_exit=30, poll=0.05)
     assert time.monotonic() - started < 5  # exited, not idled out
     assert not sock.exists()
     assert sp.closed and player.closed
