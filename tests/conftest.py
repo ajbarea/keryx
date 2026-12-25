@@ -1,14 +1,18 @@
 import os
-from pathlib import Path
 
 import pytest
 
-from keryx import daemon
 from keryx.config import Config
-from keryx.player import WindowsPlayer
-from keryx.speaker import Speaker
 
-LIVE_AUDIO = Path(Config().audio_dir)  # where the user's own daemon keeps its clips
+# The default audio folder is the live daemon's: a player writes its ducker there, a speaker its
+# clips, and a daemon that exits deletes them. So a test's default is another, before any module
+# reads it: on a Windows drive, as the doctor wants, but on one that is not there.
+LIVE_AUDIO = Config().audio_dir
+NO_AUDIO = "/mnt/z/keryx-tests"
+Config.audio_dir = NO_AUDIO
+Config.__init__.__defaults__ = tuple(
+    NO_AUDIO if d == LIVE_AUDIO else d for d in Config.__init__.__defaults__ or ()
+)
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -20,27 +24,6 @@ def no_inherited_git():
         del os.environ[key]
     yield
     os.environ.update(kept)
-
-
-@pytest.fixture(autouse=True)
-def live_audio_is_never_touched(monkeypatch):
-    """`audio_dir` is by default the live daemon's: a player writes its ducker there, a speaker its
-    clips, and a daemon that exits deletes them. The check stands here, not in the code under test,
-    where it would break along with it."""
-
-    def guard(owner, name):
-        real = getattr(owner, name)
-
-        def checked(*args, **kwargs):
-            if any(isinstance(a, Path) and a == LIVE_AUDIO for a in (*args, *kwargs.values())):
-                pytest.fail(f"{name} was given the live audio folder, {LIVE_AUDIO}")
-            return real(*args, **kwargs)
-
-        monkeypatch.setattr(owner, name, checked)
-
-    guard(daemon, "remove_slots")
-    guard(WindowsPlayer, "__init__")
-    guard(Speaker, "__init__")
 
 
 @pytest.fixture(autouse=True)

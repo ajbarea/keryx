@@ -1070,3 +1070,10 @@ def test_every_line_of_a_session_is_in_the_face_its_record_names(tmp_path, monke
     assert say(one, voice="am_michael") == "bm_george"
     (fleet / f"{two}.json").write_text('{"face": "af_nova"}')
     assert say(two) == "af_nova", "the same terminal after /clear"
+
+
+def test_no_default_names_the_live_audio_folder():
+    from keryx import doctor
+
+    live = "/mnt/c/Windows/Temp/keryx"
+    assert live not in (Config().audio_dir, Config.load().audio_dir, doctor.DEFAULT_AUDIO_DIR)
