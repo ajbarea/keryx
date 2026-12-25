@@ -2,7 +2,7 @@
 
 ## Branch test/no-live-targets: no test can reach real files
 
-- **Slice** (test setup only): `tests/conftest.py` drops inherited `GIT_*` variables and moves the default audio folder off the live daemon's.
+- **Slice** (test setup only): `tests/conftest.py` drops inherited `GIT_*` variables and moves the default audio folder and Ollama address off the live daemon's.
 - **Verify**: `uv run pytest tests/test_git_environment.py tests/test_daemon.py`
 - **Next**: PR, a fresh Opus review until one is clean, merge.
 

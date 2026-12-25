@@ -3,16 +3,22 @@ import os
 import pytest
 
 from keryx.config import Config
+from keryx.summarize import OllamaClient
 
-# The default audio folder is the live daemon's: a player writes its ducker there, a speaker its
-# clips, and a daemon that exits deletes them. So a test's default is another, before any module
-# reads it: on a Windows drive, as the doctor wants, but on one that is not there.
-LIVE_AUDIO = Config().audio_dir
-NO_AUDIO = "/mnt/z/keryx-tests"
-Config.audio_dir = NO_AUDIO
-Config.__init__.__defaults__ = tuple(
-    NO_AUDIO if d == LIVE_AUDIO else d for d in Config.__init__.__defaults__ or ()
-)
+# Two defaults are the live daemon's own: the audio folder, where a player writes its ducker, a
+# speaker its clips, and an exiting daemon deletes them; and the Ollama server, whose model
+# `keryx off` unloads. A test gets others, before any module reads them: a folder on a Windows
+# drive, as the doctor wants, that is not there, and a port nothing answers on.
+NOT_LIVE = {
+    Config().audio_dir: "/mnt/z/keryx-tests",
+    Config().ollama_host: "http://localhost:9",
+}
+Config.audio_dir = NOT_LIVE[Config.audio_dir]
+Config.ollama_host = NOT_LIVE[Config.ollama_host]
+for _made in (Config.__init__, OllamaClient.__init__):
+    _made.__defaults__ = tuple(
+        NOT_LIVE.get(d, d) if isinstance(d, str) else d for d in _made.__defaults__ or ()
+    )
 
 
 @pytest.fixture(autouse=True, scope="session")
