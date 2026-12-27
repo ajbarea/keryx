@@ -1,13 +1,16 @@
 # IMPL
 
-## Branch fix/small-1226: no reply text in the log (#143), and an honest `keryx voice` (#144)
+## Branch fix/safe-start: speech and replies stay where the settings say
 
-- **Slice**: log lines give a line's length, also when it fails, and Kokoro's error by type and place only.
-  `keryx voice` says who speaks in the pick, in every case (`_voice_set`; the table is `CASES` in `tests/test_set_voice.py`).
-- **Done**: the findings of both reviews (message, docs, error cause, PR body; the log tests read the fields too).
-- **Verify**: `uv run pytest tests/test_set_voice.py tests/test_voice.py tests/test_speaker.py tests/test_daemon.py tests/test_cli.py`
-- **Next**: a short check of the last wording changes, then merge. Open question (#153), not in this PR: a specialty pick made outside
-  Claude Code is heard only in files, since `pool()` never lets one lead.
+- **Slice**: `ollama_host` comes from `config.json` only and no request to Ollama uses a proxy; a broken
+  `config.json` means speech off; `KERYX_ENABLED` can only turn speech off; clips left by a killed daemon go at
+  the next start; `keryx off` waits for the daemon's end (30 s, else exit 1); a closed log folder no longer
+  silences keryx; docs corrected.
+- **Done**: code, docs and tests (`test_local_model`, `test_off`, `test_leftover_audio`, `test_closed_log_folder`,
+  `test_config`, `test_cli`, `test_doctor`). A few start a daemon of their own, without sound, voice model or network.
+- **Next**: review, merge, then release 0.14.0.
+- **Verify**: `make lint`, `make test`.
+- Open from #153: a specialty pick made outside Claude Code is heard only in files, since `pool()` never lets one lead.
 
 ## Branch feat/shared-logger-654: the daemon logs through techne's shared logger (ajbarea/techne#654)
 

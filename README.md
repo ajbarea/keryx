@@ -16,8 +16,9 @@
 ---
 
 Gives Claude Code a voice. After each reply, keryx says its gist out loud in one or two
-sentences: what happened, and what Claude needs from you. Everything runs locally and costs
-no tokens.
+sentences: what happened, and what Claude needs from you. It costs no tokens. With the default
+settings no reply leaves your machine; only setup goes online, to download the voice model and
+Python packages.
 
 ## How it works
 
@@ -38,7 +39,9 @@ different repo than the last one.
 Audio goes through Windows because WSLg's PulseAudio sink suspends when idle and then drops
 or hangs streams ([microsoft/wslg#1392](https://github.com/microsoft/wslg/issues/1392)).
 Audio files rotate through 8 slots in `C:\Windows\Temp\keryx` and are deleted when the
-daemon exits.
+daemon exits. After a crash or a PC shutdown they stay until the daemon next starts. With
+klepsydra, each session's latest reply is also [kept as a clip](docs/reply-clips.md), which
+keryx does not delete when it exits.
 
 ## Requirements
 
@@ -102,7 +105,8 @@ the next reply plays once a device is back.
 
 ## Settings
 
-`~/.config/keryx/config.json`, or an environment variable named `KERYX_<FIELD>`:
+`~/.config/keryx/config.json`, or an environment variable named `KERYX_<FIELD>`. Two are special:
+`KERYX_ENABLED` can only turn speech off, and `ollama_host` is read from the file only:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -128,8 +132,9 @@ by you, and keeps five older files of about 1 MB each. A log from an earlier ver
 one whose checkout has been removed is deleted the next time keryx runs. The unversioned
 `~/.cache/keryx/venv` from 0.5.0 and earlier is never deleted by keryx; remove it by hand
 once no daemon runs from it.
-`config.json` holds only what you or `keryx on`/`off` set; a file that cannot be read is
-ignored, and `on`/`off` keep it as `config.json.bad`.
+`config.json` holds only what you or `keryx on`/`off` set. A file that cannot be read, or a value
+of the wrong type, turns speech off, and `keryx status` says why; `on`/`off` keep a file that
+cannot be read as `config.json.bad`.
 
 ## Development
 

@@ -12,12 +12,12 @@ import shlex
 import shutil
 import subprocess
 import urllib.parse
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from keryx.config import Config, config_path, read_raw
+from keryx.config import OLLAMA_HOST_UNREAD, Config, config_path, log_dir, plain_address, read_raw
+from keryx.headroom import DIRECT
 
 UV_INSTALL = "curl -LsSf https://astral.sh/uv/install.sh | sh"
 OLLAMA_INSTALL = "curl -fsSL https://ollama.com/install.sh | sh"
@@ -47,7 +47,7 @@ ServerEnv = Callable[[], dict[str, str] | None]
 
 
 def _fetch(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=TIMEOUT) as resp:
+    with DIRECT.open(url, timeout=TIMEOUT) as resp:
         return resp.read()
 
 
@@ -147,6 +147,16 @@ def _loaded(fetch: Fetch, host: str) -> Check:
     return Check("ok", "ollama-loaded", ", ".join(shown) or "none")
 
 
+def _closed_log() -> Path | None:
+    """What keeps the daemon's log from being written, or None; found without writing."""
+    folder, log = log_dir(), log_dir() / "daemon.log"
+    if os.path.exists(log) and not (os.path.isfile(log) and os.access(log, os.W_OK)):
+        return log
+    # A folder not made yet is made inside the nearest one that is there.
+    there = next(p for p in (folder, *folder.parents) if os.path.exists(p))
+    return None if os.path.isdir(there) and os.access(there, os.W_OK | os.X_OK) else there
+
+
 def _program(name: str, which: Which, detail: str, fixes: tuple[str, ...]) -> Check:
     found = which(name)
     return Check("ok", name, found) if found else Check("missing", name, detail, fixes)
@@ -157,7 +167,9 @@ def checks(
     which: Which = shutil.which,
     fetch: Fetch = _fetch,
     server_env: ServerEnv = _systemd_env,
+    daemon: dict | None = None,
 ) -> list[Check]:
+    """`daemon` is the running daemon's reply to a ping, if there is one."""
     found = [
         _program("uv", which, "not on PATH", (f"fix: {UV_INSTALL}",)),
         _program(
@@ -167,6 +179,26 @@ def checks(
             (),
         ),
     ]
+    if cfg.problem:
+        fix = f"fix: correct {config_path()}, or move it away to start again from the defaults"
+        found.append(Check("missing", "config", f"speech is off: {cfg.problem}", (fix,)))
+    if (closed := _closed_log()) is not None:
+        detail = f"cannot write {closed}, so keryx speaks without a log"
+        fix = f"fix: make {closed} writable, then run keryx off and keryx on"
+        found.append(Check("optional", "log", detail, (fix,)))
+    in_use = (daemon or {}).get("ollama_host")
+    if in_use and in_use != plain_address(cfg.ollama_host):
+        found.append(
+            Check(
+                "optional",
+                "ollama-host",
+                f"the running daemon still uses {in_use}; it reads this setting when it starts",
+                ("fix: keryx off, then keryx on",),
+            )
+        )
+    elif os.environ.get("KERYX_OLLAMA_HOST", cfg.ollama_host) != cfg.ollama_host:
+        fix = f'fix: set "ollama_host" in {config_path()}'
+        found.append(Check("optional", "ollama-host", OLLAMA_HOST_UNREAD, (fix,)))
     host = cfg.ollama_host.rstrip("/")
     if not cfg.model:
         found += [Check("n/a", n, "no summarizer model is set") for n in ("ollama", "model")]

@@ -6,11 +6,21 @@ description: Every keryx setting, its default and its environment variable.
 # Configuration
 
 Settings come from `~/.config/keryx/config.json`. Each one can be overridden by an environment
-variable named `KERYX_<FIELD>`, such as `KERYX_SPEED=1.3`. The environment wins over the file.
+variable named `KERYX_<FIELD>`, such as `KERYX_SPEED=1.3`. The environment wins over the file,
+with two exceptions, because one daemon serves every session and has the environment of whichever
+session started it:
 
-`config.json` holds only what you or `keryx on` and `keryx off` set. A file that cannot be read
-is ignored, and `on` and `off` keep it as `config.json.bad`. A value of the wrong type falls
-back to the default, and the daemon log names it; `speak_only` instead lets nobody speak.
+- `ollama_host` is read from the file only, so no session decides where the others' replies go.
+  `keryx status` names a `KERYX_OLLAMA_HOST` it finds, and shows the address the running daemon uses.
+- `KERYX_ENABLED` can only turn speech off, so `keryx off` holds for every session.
+
+keryx never sends a request to Ollama through a proxy, whatever `http_proxy` says. The downloads
+at setup do use one.
+
+`config.json` holds only what you or a `keryx` command set. A file that is there but cannot be
+read, or a value of the wrong type, turns speech off, and `keryx status` and the daemon log say why. With no
+file, the defaults apply. A command that sets something keeps a file it cannot read as
+`config.json.bad` and starts a new one, with speech off unless the command is `keryx on`.
 
 ## Settings
 
@@ -25,7 +35,7 @@ back to the default, and the daemon log names it; `speak_only` instead lets nobo
 | `loudness` | `-16.0` | Loudness (LUFS) every sentence is brought to before it plays |
 | `volume` | `100` | Speech volume (`0` to `100`, applied on a -40 dB to 0 dB curve after loudness normalization; `0` mutes). Read as each sentence is synthesized, so a change reaches the speech within the few sentences already queued. In the file, out-of-range numbers clamp to `0` or `100` and a float rounds. Set it with `keryx volume` |
 | `model` | `gemma3:4b` | Ollama model that shortens replies; empty to speak the opening sentences instead |
-| `ollama_host` | `http://localhost:11434` | Ollama server |
+| `ollama_host` | `http://localhost:11434` | Ollama server, which receives the replies it shortens. Set it here only; the daemon reads it when it starts |
 | `keep_alive` | `5m` | How long Ollama keeps the summarizer loaded after a reply or a warm-up: a Go duration such as `90s` or `10m`, or seconds. `0` unloads after every reply, the lightest setting; the next reply then waits about 5 s for the model to load. Anything else falls back to `5m` with a warning |
 | `min_free_ram_mb` | `2048` | With the summarizer not loaded and less RAM than this available (MiB, `MemAvailable`), a long reply's opening is spoken instead of loading the model. `0` turns the check off. The default is the model's 1.22 GB peak RSS plus earlyoom's 0.5 GB floor, rounded up |
 | `min_free_vram_mb` | `4096` | The same for free GPU memory (MiB), read with `nvidia-smi`; no GPU means no check. `0` turns it off. The default is the 3.8 GB loading `gemma3:4b` took, plus margin |
@@ -39,7 +49,7 @@ back to the default, and the daemon log names it; `speak_only` instead lets nobo
 
 | Variable | Effect |
 | --- | --- |
-| `KERYX_<FIELD>` | Overrides the setting of that name, one variable per field above |
+| `KERYX_<FIELD>` | Overrides the setting of that name, one variable per field above except `ollama_host`; `KERYX_ENABLED` can only turn speech off |
 | `KERYX_LOG_LEVEL` | The least level the daemon logs, such as `debug`; `info` unless set |
 | `KERYX_VOICE` | In a session's environment, the voice that session asks for: its terminal holds it unless it already holds one, so a `keryx voice` pick stays. A face klepsydra gave the session outranks it ([design](design.md)). With `distinct_voices` off, each reply speaks in it. The daemon serves every session and takes its default voice from the file |
 | `XDG_CONFIG_HOME` | Moves the config directory; `config.json` and `pronounce.json` live in `$XDG_CONFIG_HOME/keryx` |
@@ -61,7 +71,8 @@ An environment value is read as the type of its field. A boolean is true for `1`
 | `~/.local/state/keryx/log/daemon.stderr` | What a dying daemon wrote to stderr (an import error, a native abort); the one before it is `daemon.stderr.1` |
 | `~/.cache/keryx/voices.json` | Which voice each repo was given |
 | `~/.cache/keryx/venv-<version>-<checksum>` | One venv per plugin version and checkout |
-| `<audio_dir>` | Spoken WAVs, rotating through 8 slots; deleted when the daemon exits |
+| `<audio_dir>` | Spoken WAVs, rotating through 8 slots; deleted when the daemon exits, and after a crash or a PC shutdown when it next starts. In a folder reached through a link they stay |
+| `replies/` beside klepsydra's fleet folder | Each session's latest reply as a WAV, the newest 32 sessions' ([format](reply-clips.md)); `keryx off` does not delete them |
 
 Each plugin version runs in its own venv. One whose checkout has been removed is deleted the
 next time keryx runs. The unversioned `~/.cache/keryx/venv` from 0.5.0 and earlier is never

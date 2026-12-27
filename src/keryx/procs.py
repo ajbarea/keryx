@@ -53,6 +53,12 @@ def terminal_id(pid: int | None = None, proc: Path = PROC) -> str:
     return ""
 
 
+def process_id(pid: int, proc: Path = PROC) -> str:
+    """`pid:starttime`, which `is_alive` takes; "" when the process is gone."""
+    fields = _stat(pid, proc)
+    return f"{pid}:{fields[19]}" if fields else ""
+
+
 def is_alive(terminal: str, proc: Path = PROC) -> bool | None:
     """Whether the process behind a `terminal_id` still runs; None if `terminal` is not one."""
     pid, _, start = terminal.partition(":")

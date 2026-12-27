@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from keryx import client
-from keryx.config import Config, may_speak, set_stored
+from keryx.config import LOG_BYTES, OLD_LOGS, Config, log_dir, may_speak, set_stored
 
 if TYPE_CHECKING:
     # Only for annotations (`from __future__ import annotations` keeps them unevaluated), so the
@@ -68,6 +68,25 @@ def _reconcile() -> bool:
         return False
 
 
+def _refused(cfg: Config) -> str:
+    """Why a command that speaks does nothing while speech is off."""
+    return f"keryx is off: {cfg.problem}" if cfg.problem else "keryx is off; `keryx on` first"
+
+
+def _log_problem(problem: str, hook: bool = False) -> None:
+    """Say in the daemon's log why nothing is spoken. A hook writes there itself: nobody sees
+    its own output, and no daemon may be running to say it."""
+    from keryx import applog, version
+
+    if hook:
+        file = log_dir() / "daemon.log"
+        applog.setup(
+            "keryx", version(), file=file, stderr=False, max_bytes=LOG_BYTES, keep=OLD_LOGS
+        )
+    message = f"speech is off: {problem}"
+    applog.event(logging.getLogger("keryx"), logging.WARNING, "config.invalid", message)
+
+
 def _play(specs: list[VoiceSpec], line: Callable[[int, VoiceSpec], str]) -> None:
     """Say `line(n, spec)` in each spec's voice; print the daemon's error for any it refuses."""
     for n, spec in enumerate(specs, 1):
@@ -93,7 +112,7 @@ def _set_voice(cfg: Config, arg: str | None) -> int:
     from keryx.voices import VoiceSpec, resolve, stock
 
     if not cfg.enabled:
-        print("keryx is off; `keryx on` first", file=sys.stderr)
+        print(_refused(cfg), file=sys.stderr)
         return 1
     specs = stock(cfg.voice)
     choice = arg
@@ -316,6 +335,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = Config.load()
 
     if cmd in ("hook", "replay-hook") and not cfg.enabled:
+        if cfg.problem and cmd == "hook":
+            _log_problem(cfg.problem, hook=True)
         return 0
 
     if cmd == "hook":
@@ -366,18 +387,31 @@ def main(argv: list[str] | None = None) -> int:
         # Only this key is written: neither env overrides nor defaults belong in the file.
         enabled = cmd == "on"
         set_stored(enabled=enabled)
+        ended = True
         if not enabled:
             # Off frees the GPU: the daemon exits (releasing Kokoro) and the model unloads.
-            with contextlib.suppress(OSError):
-                client.send({"op": "quit"})
+            ended = client.quit_daemon()
             if cfg.model:
                 from keryx.summarize import OllamaClient
 
                 with contextlib.suppress(OSError):
-                    OllamaClient(cfg.model, cfg.ollama_host).unload()
+                    limit = client.OFF_WAIT_SECONDS
+                    OllamaClient(cfg.model, cfg.ollama_host, load_timeout=limit).unload()
+        elif problem := Config.load().problem:
+            print(f"keryx stays off: {problem}", file=sys.stderr)
+            return 1
         else:
             with contextlib.suppress(OSError):
                 client.send_or_spawn({"op": "warm"})
+        if not ended:
+            process = client.daemon_pid() or "(unknown)"
+            print(
+                "keryx is turned off in its settings, but the daemon has not ended after"
+                f" {client.OFF_WAIT_SECONDS:g} s and may still play what it holds. Run"
+                f" `keryx off` again; if it stays, end process {process}.",
+                file=sys.stderr,
+            )
+            return 1
         print(f"keryx is {cmd}")
         if Config.load().enabled != enabled:
             print("note: KERYX_ENABLED in the environment overrides this")
@@ -396,12 +430,15 @@ def main(argv: list[str] | None = None) -> int:
             daemon = client.send({"op": "ping"})
         except (OSError, ValueError):
             daemon = None
-        state = {
-            **vars(cfg),
-            "daemon": daemon or ("starts with the next reply" if cfg.enabled else "not running"),
-        }
+        if not daemon and not client.ended():
+            daemon_state: object = "running, but not answering"
+        else:
+            daemon_state = daemon or (
+                "starts with the next reply" if cfg.enabled else "not running"
+            )
+        state = {**vars(cfg), "daemon": daemon_state}
         print(json.dumps(state, indent=2))
-        found = doctor.checks(cfg)
+        found = doctor.checks(cfg, daemon=daemon)
         print()
         print(doctor.render(found))
         return doctor.exit_code(found)
@@ -475,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
 
         if not cfg.enabled:
-            print("keryx is off; `keryx on` first", file=sys.stderr)
+            print(_refused(cfg), file=sys.stderr)
             return 1
 
         request = {"op": "say", "kind": "notice", "text": text}
@@ -495,7 +532,7 @@ def main(argv: list[str] | None = None) -> int:
             print("usage: keryx voices [N], N a positive whole number", file=sys.stderr)
             return 2
         if not cfg.enabled:
-            print("keryx is off; `keryx on` first", file=sys.stderr)
+            print(_refused(cfg), file=sys.stderr)
             return 1
         # Reconcile first: an older daemon would ignore `voice` and play every line in one voice.
         if not _reconcile():
@@ -593,6 +630,9 @@ def main(argv: list[str] | None = None) -> int:
             from keryx import daemon
 
             daemon.configure_logging(to_terminal=sys.stderr.isatty())
+            if cfg.problem:  # said here, before the voice loads
+                _log_problem(cfg.problem)
+                return 0
             return 0 if daemon.serve(cfg) else client.LOCK_BUSY_EXIT
         except Exception:
             logging.getLogger("keryx").exception(

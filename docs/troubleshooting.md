@@ -8,8 +8,8 @@ description: What to check when keryx is silent, slow or speaking the wrong thin
 The daemon logs to `~/.local/state/keryx/log/daemon.log`, one JSON object per line. Check it first:
 `grep -E '"level": ?"(WARN|WARNING|ERROR|CRITICAL)"' ~/.local/state/keryx/log/daemon.log` lists what
 went wrong. Most lines name their `event`, such as `clip.play_failed`, and a request's line names the
-Claude Code session that sent it (`session_id`). A log that cannot be written no longer stops the
-daemon; `daemon.stderr` beside it says why.
+Claude Code session that sent it (`session_id`). keryx speaks without a log when it cannot write
+one, and `keryx status` says so.
 
 `KERYX_LOG_LEVEL=debug` in the daemon's environment logs more.
 
@@ -31,8 +31,9 @@ a device is back.
 Other things that silence keryx:
 
 - uv is missing. Run `/keryx status`, which says so and prints the installer.
-- `/keryx status` shows `"enabled": false`. Run `/keryx on`. If `KERYX_ENABLED` is set in the
-  environment, it overrides the file.
+- `/keryx status` shows `"enabled": false`. Run `/keryx on`. If `KERYX_ENABLED` is set to off in
+  the environment, that session stays silent.
+- `/keryx status` marks `config` as `missing`: see [below](#configjson-cannot-be-read).
 - The session is headless (`claude -p` or the Agent SDK). keryx stays silent there on purpose.
 - `audio_dir` is not on a Windows drive. Windows can only play from its own drives. A
   `\\wsl.localhost` path loaded in 10 to 12 s in the measurements and logged vsock errors.
@@ -53,7 +54,8 @@ speaking in about 1 to 2 seconds.
 ## Ollama is not reachable
 
 When the summarizer fails or Ollama is down, keryx speaks the opening sentences of the reply
-instead of a rewrite. Check that Ollama runs at `ollama_host` and that the model is pulled
+instead of a rewrite. Check that Ollama runs at `ollama_host`, which is set in `config.json` and
+not by `KERYX_OLLAMA_HOST`, and that the model is pulled
 (`ollama pull gemma3:4b`).
 
 ## A large local model runs partly on the CPU
@@ -96,10 +98,12 @@ takes these settings as user environment variables instead. `keryx status` also 
 loaded models with their context and GPU memory on the `ollama-loaded` line. See the
 [Ollama FAQ](https://docs.ollama.com/faq).
 
-## `config.json` was ignored
+## `config.json` cannot be read
 
-keryx ignores a `config.json` it cannot read as a JSON object. `keryx on` and `keryx off` keep
-the unreadable file as `config.json.bad` and write a new one.
+A `config.json` that is not a JSON object, or that gives a setting a value of the wrong type, turns
+speech off. `keryx status` and the daemon log say what is wrong and where. Correct the file, or
+run `keryx on`: it keeps a file it cannot read as `config.json.bad` and starts again from the
+defaults, `speak_only` included. It does not change a value of the wrong type, and says so.
 
 ## `keryx pronounce` refuses a word
 

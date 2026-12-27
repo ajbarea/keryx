@@ -451,3 +451,39 @@ def test_an_empty_audio_dir_in_the_environment_is_named_as_the_source(monkeypatc
     assert "env block of Claude Code's settings.json" in fixes[0]
     assert "tmux set-environment -gu KERYX_AUDIO_DIR" in fixes[1]
     assert "from a new shell, start again every Claude Code session" in fixes[2]
+
+
+def test_a_broken_config_file_is_missing_with_its_reason():
+    from keryx.config import config_path
+
+    config_path().parent.mkdir(parents=True)
+    config_path().write_text('{"voice": 5}')
+    cfg = Config.load()
+    found = doctor.checks(cfg, which=which_all, fetch=fetch_ok, server_env=env_none)
+    assert lines(found)["config"] == "missing"
+    assert '"voice" is not text' in by_name(found)["config"].detail
+    assert "speech is off" in by_name(found)["config"].detail
+    assert str(config_path()) in by_name(found)["config"].fixes[0]
+
+
+def test_an_ollama_host_in_the_environment_is_named_as_not_read(monkeypatch):
+    monkeypatch.setenv("KERYX_OLLAMA_HOST", "http://127.0.0.1:9")
+    found = doctor.checks(Config.load(), which=which_all, fetch=fetch_ok, server_env=env_none)
+    assert "KERYX_OLLAMA_HOST is not read" in by_name(found)["ollama-host"].detail
+    assert "config.json" in by_name(found)["ollama-host"].fixes[0]
+
+
+def test_a_daemon_on_another_server_than_the_settings_name_is_told():
+    cfg = Config(ollama_host="http://127.0.0.1:1")
+
+    def names(daemon):
+        found = doctor.checks(
+            cfg, daemon=daemon, which=which_all, fetch=fetch_ok, server_env=env_none
+        )
+        return by_name(found).get("ollama-host")
+
+    other = names({"ok": True, "ollama_host": "127.0.0.1:2"})
+    assert other and "127.0.0.1:2" in other.detail and "keryx off" in other.fixes[0]
+    assert names({"ok": True, "ollama_host": "127.0.0.1:1"}) is None
+    assert names({"ok": True}) is None  # a daemon from before it was reported
+    assert names(None) is None

@@ -48,11 +48,15 @@ def spawn() -> subprocess.Popen:
     # stays in the cache folder.
     move_old_logs(("daemon.stderr",))
     err = log_dir() / "daemon.stderr"
-    with contextlib.suppress(FileNotFoundError):
+    with contextlib.suppress(OSError):
         os.replace(err, err.with_name("daemon.stderr.1"))
-    fd = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
-        os.fchmod(fd, 0o600)  # open's mode applies only to a file it creates
+        fd = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    except OSError:  # no log is no reason for silence; `keryx status` names it
+        fd = os.open(os.devnull, os.O_WRONLY)
+    try:
+        with contextlib.suppress(OSError):  # /dev/null is not ours to change
+            os.fchmod(fd, 0o600)  # open's mode applies only to a file it creates
         return subprocess.Popen(
             [sys.executable, "-m", "keryx", "daemon"],
             stdin=subprocess.DEVNULL,
@@ -73,6 +77,9 @@ def spawn() -> subprocess.Popen:
 # be a retiring daemon that has not released it yet.
 LOCK_BUSY_EXIT = 75
 RETIRE_WAIT_SECONDS = 10.0
+
+# Well over what a daemon takes to end: 5 s for a client that stalls, then up to 17 s to close.
+OFF_WAIT_SECONDS = 30.0
 
 # A first run downloads ~350 MB of model files before the socket binds; hooks are async,
 # so waiting costs the session nothing.
@@ -106,6 +113,53 @@ def send_or_spawn(request: dict, wait: float = SPAWN_WAIT_SECONDS) -> dict:
                 elif status is not None:
                     raise  # exited for good (turned off, or failed to start)
                 time.sleep(0.2)
+
+
+def quit_daemon() -> bool:
+    """Ask the daemon to quit; whether it has ended, waiting up to OFF_WAIT_SECONDS.
+
+    Its reply proves nothing. One waiting on another client answers late and plays on meanwhile,
+    and one still loading its voice has no socket yet, so the request is sent until one takes it.
+    """
+    deadline = time.monotonic() + OFF_WAIT_SECONDS
+    asked = False
+    while True:
+        if not asked:
+            with contextlib.suppress(OSError, ValueError):
+                send({"op": "quit"})
+                asked = True
+        if ended():
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.1)
+
+
+def ended() -> bool:
+    """Whether no daemon runs. One holds its lock until its speech has stopped; the process it
+    names there is gone, and its memory free, a moment later."""
+    from keryx.procs import is_alive
+
+    try:
+        with open(daemon_lock()) as fh:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return not is_alive(fh.read())
+    except FileNotFoundError:
+        return True
+    except OSError:  # held, or not ours to read
+        return False
+
+
+def daemon_pid() -> str:
+    """The process that last held the daemon's lock; "" when unknown."""
+    try:
+        return daemon_lock().read_text().partition(":")[0]
+    except OSError:
+        return ""
+
+
+def daemon_lock(sock_path: Path | None = None) -> Path:
+    return (sock_path or socket_path()).with_suffix(".lock")
 
 
 def current(request: dict) -> dict:

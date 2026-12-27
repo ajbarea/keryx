@@ -1,12 +1,14 @@
 import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from keryx import __main__ as cli
 from keryx import client, version
-from keryx.config import Config, config_dir
+from keryx.config import Config, cache_dir, config_dir, log_dir
 from keryx.voices import VoiceSpec, stock
 
 
@@ -23,7 +25,7 @@ def isolated(tmp_path, monkeypatch):
 def _no_setup_checks(monkeypatch):
     from keryx import doctor
 
-    monkeypatch.setattr(doctor, "checks", lambda cfg: [])
+    monkeypatch.setattr(doctor, "checks", lambda cfg, **_: [])
 
 
 @pytest.fixture
@@ -290,6 +292,56 @@ def test_on_and_off_work_when_the_config_file_is_broken(sent, monkeypatch, capsy
     (config_dir() / "config.json").write_text("[1, 2]")
     assert cli.main(["off"]) == 0
     assert Config.load().enabled is False
+    assert cli.main(["on"]) == 0
+    assert Config.load().enabled is True
+
+
+BROKEN = ["{broken", '{"enabled": "no"}', '{"speak_only": {"a": 1}}', '{"volume": "loud"}']
+
+
+@pytest.mark.parametrize("text", BROKEN)
+@pytest.mark.parametrize("command", ["hook", "replay-hook", "say", "voices", "voice"])
+def test_nothing_speaks_with_a_broken_config_file(monkeypatch, sent, capsys, text, command):
+    config_dir().mkdir(parents=True)
+    (config_dir() / "config.json").write_text(text)
+    event = {"hook_event_name": "Stop", "session_id": "s", "last_assistant_message": "Done."}
+    if command == "replay-hook":
+        event = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "say it again"}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+    code = cli.main([command, *(["hello"] if command == "say" else [])])
+    assert sent == {"send": [], "spawn": []}
+    if not command.endswith("hook"):
+        assert code == 1 and f"keryx is off: {Config.load().problem}" in capsys.readouterr().err
+
+
+def test_a_hook_silenced_by_a_broken_config_file_says_so_in_the_log(tmp_path):
+    # In a process of its own: a hook sets the log up only then, and has no terminal.
+    config_dir().mkdir(parents=True)
+    (config_dir() / "config.json").write_text("{broken")
+    subprocess.run([sys.executable, "-m", "keryx", "hook"], input="{}", text=True, check=True)
+    lines = [json.loads(line) for line in (log_dir() / "daemon.log").read_text().splitlines()]
+    [said] = [line for line in lines if line["event"] == "config.invalid"]
+    assert said["message"] == f"speech is off: {Config.load().problem}"
+    assert said["level"] == "WARN"
+
+
+def test_a_daemon_started_with_a_broken_config_file_says_so_and_ends(sent):
+    config_dir().mkdir(parents=True)
+    (config_dir() / "config.json").write_text("{broken")
+    subprocess.run([sys.executable, "-m", "keryx", "daemon"], check=True, timeout=60)
+    assert '"config.invalid"' in (log_dir() / "daemon.log").read_text()
+    assert not (cache_dir() / "keryx.lock").exists()  # before the voice loads
+
+
+def test_on_does_not_say_on_when_a_wrong_value_keeps_speech_off(sent, capsys):
+    config_dir().mkdir(parents=True)
+    (config_dir() / "config.json").write_text('{"volume": "loud"}')
+    assert cli.main(["on"]) == 1
+    said = capsys.readouterr()
+    assert "keryx is on" not in said.out and '"volume" is not a whole number' in said.err
+    assert sent["spawn"] == []
+    assert cli.main(["volume", "40"]) == 0
+    assert Config.load().enabled is True
 
 
 def test_say_while_off_says_so_and_starts_nothing(sent, capsys):
@@ -399,6 +451,18 @@ def test_status_without_daemon(sent, capsys):
     assert cli.main(["off"]) == 0
     assert cli.main(["status"]) == 0
     assert '"daemon": "not running"' in capsys.readouterr().out
+
+
+def test_status_shows_the_server_the_running_daemon_uses(monkeypatch, capsys):
+    from keryx import doctor
+
+    pong = {"ok": True, "version": version(), "ollama_host": "127.0.0.1:9"}
+    monkeypatch.setattr(client, "send", lambda *a, **k: pong)
+    asked = []
+    monkeypatch.setattr(doctor, "checks", lambda cfg, daemon: asked.append(daemon) or [])
+    assert cli.main(["status"]) == 0
+    assert '"ollama_host": "127.0.0.1:9"' in capsys.readouterr().out
+    assert asked == [pong]
 
 
 def test_status_prints_the_keep_alive_setting(sent, capsys):
@@ -665,7 +729,7 @@ def test_status_exits_1_when_a_check_is_missing(monkeypatch, capsys):
     from keryx import doctor
 
     monkeypatch.setattr(
-        doctor, "checks", lambda cfg: [doctor.Check("missing", "uv", "not on PATH")]
+        doctor, "checks", lambda cfg, **_: [doctor.Check("missing", "uv", "not on PATH")]
     )
     assert cli.main(["status"]) == 1
     assert "missing uv: not on PATH" in capsys.readouterr().out

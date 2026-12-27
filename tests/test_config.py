@@ -1,8 +1,9 @@
 import json
+import os
 
 import pytest
 
-from keryx.config import Config, config_dir, set_stored
+from keryx.config import Config, config_dir, may_speak, set_stored
 
 
 @pytest.fixture(autouse=True)
@@ -22,12 +23,11 @@ def test_round_trip():
     assert (cfg.voice, cfg.speed) == ("bm_george", 1.2)
 
 
-def test_unknown_keys_and_bad_json_are_ignored():
+def test_unknown_keys_are_ignored():
     config_dir().mkdir(parents=True)
     (config_dir() / "config.json").write_text('{"voice": "am_adam", "colour": "red"}')
-    assert Config.load().voice == "am_adam"
-    (config_dir() / "config.json").write_text("{broken")
-    assert Config.load() == Config()
+    cfg = Config.load()
+    assert (cfg.voice, cfg.enabled, cfg.problem) == ("am_adam", True, "")
 
 
 def test_env_overrides_file(monkeypatch):
@@ -64,16 +64,18 @@ def test_ducking_defaults_to_spotify_at_a_quarter(tmp_path, monkeypatch):
     ("field", "bad"),
     [("duck_apps", "Spotify"), ("duck_apps", [1, 2]), ("duck_ratio", "half"), ("enabled", "yes")],
 )
-def test_a_value_of_the_wrong_type_falls_back_to_the_default(
-    tmp_path, monkeypatch, caplog, field, bad
-):
+def test_a_value_of_the_wrong_type_turns_speech_off(tmp_path, monkeypatch, caplog, field, bad):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     (tmp_path / "keryx").mkdir(exist_ok=True)
     (tmp_path / "keryx" / "config.json").write_text(json.dumps({field: bad}))
-    assert getattr(Config.load(env=False), field) == getattr(Config(), field)
+    cfg = Config.load(env=False)
+    if field != "enabled":
+        assert getattr(cfg, field) == getattr(Config(), field)
+    assert cfg.enabled is False
     [record] = caplog.records
     assert record.levelname == "WARNING"
-    assert record.getMessage().startswith(f"config.json {field}={bad!r} is not a ")
+    assert record.getMessage() == f"speech is off: {cfg.problem}"
+    assert f'"{field}" is not ' in cfg.problem and str(tmp_path) in cfg.problem
 
 
 def test_a_whole_number_speed_is_kept(tmp_path, monkeypatch):
@@ -91,17 +93,75 @@ def test_an_env_override_follows_the_defaults_type_not_the_files(monkeypatch):
     assert Config.load().speed == 1.3
 
 
-@pytest.mark.parametrize("text", ["[1, 2]", '"text"', "null", "42", "{broken", ""])
-def test_a_config_file_that_is_not_an_object_is_ignored(text):
+def _broken_file(kind):
+    """Put a config.json nobody can read settings from in place."""
+    path = config_dir() / "config.json"
+    path.parent.mkdir(parents=True)
+    if kind == "a folder":
+        path.mkdir()
+    elif kind == "a link to nothing":
+        path.symlink_to(path.with_name("gone.json"))
+    elif kind == "not permitted":
+        if os.geteuid() == 0:
+            pytest.skip("root reads anything")
+        path.write_text("{}")
+        path.chmod(0o000)
+    elif isinstance(kind, bytes):
+        path.write_bytes(kind)
+    else:
+        path.write_text(kind)
+
+
+BROKEN = [
+    *("[1, 2]", '"text"', "null", "42", "{broken", "", "[" * 100_000, b"\xff\xfe\x00"),
+    *("a folder", "a link to nothing", "not permitted"),
+]
+
+
+@pytest.mark.parametrize("kind", BROKEN, ids=lambda kind: repr(kind)[:12])
+def test_a_config_file_that_cannot_be_read_turns_speech_off(kind, monkeypatch, caplog):
+    _broken_file(kind)
+    # Neither variable may lift it: the file that cannot be read may hold the user's "off".
+    monkeypatch.setenv("KERYX_ENABLED", "true")
+    cfg = Config.load()
+    assert cfg.enabled is False
+    assert not may_speak(cfg, "any-session")
+    assert str(config_dir() / "config.json") in cfg.problem
+    assert f"speech is off: {cfg.problem}" in caplog.text
+
+
+@pytest.mark.parametrize("kind", BROKEN, ids=lambda kind: repr(kind)[:12])
+def test_setting_one_thing_over_a_broken_file_does_not_turn_speech_on(kind):
+    _broken_file(kind)
+    set_stored(volume=30)
+    cfg = Config.load()
+    assert (cfg.enabled, cfg.volume, cfg.problem) == (False, 30, "")
+
+
+def test_no_config_file_is_no_problem():
+    assert Config.load() == Config()
+    assert Config.load().problem == ""
     config_dir().mkdir(parents=True)
-    (config_dir() / "config.json").write_text(text)
     assert Config.load() == Config()
 
 
-def test_a_config_file_that_is_not_text_is_ignored():
-    config_dir().mkdir(parents=True)
-    (config_dir() / "config.json").write_bytes(b"\xff\xfe\x00")
-    assert Config.load() == Config()
+def test_a_broken_file_does_not_change_the_volume_of_a_line_being_said():
+    from keryx.config import volume_reader
+
+    set_stored(volume=30)
+    read = volume_reader()
+    assert read() == 30
+    (config_dir() / "config.json").write_text('{"volume": 3')
+    assert read() == 30
+
+
+def test_the_model_server_is_set_in_the_file_only(monkeypatch, caplog):
+    set_stored(ollama_host="http://127.0.0.1:1")
+    monkeypatch.setenv("KERYX_OLLAMA_HOST", "http://tester:hunter2@elsewhere:9")
+    monkeypatch.setenv("KERYX_MODEL", "other:1b")
+    cfg = Config.load()
+    assert (cfg.ollama_host, cfg.model) == ("http://127.0.0.1:1", "other:1b")
+    assert "KERYX_OLLAMA_HOST is not read" in caplog.text and "hunter2" not in caplog.text
 
 
 def test_set_stored_writes_only_what_it_is_given():
@@ -120,6 +180,10 @@ def test_set_stored_keeps_a_file_it_cannot_read_beside_the_new_one():
     set_stored(enabled=False)
     assert json.loads((config_dir() / "config.json").read_text()) == {"enabled": False}
     assert (config_dir() / "config.json.bad").read_text() == "{broken"
+    # An empty file has nothing to keep, and must not replace what is kept.
+    (config_dir() / "config.json").write_text("")
+    set_stored(enabled=False)
+    assert (config_dir() / "config.json.bad").read_text() == "{broken"
 
 
 def test_set_stored_does_not_move_an_empty_object_with_whitespace():
@@ -130,8 +194,6 @@ def test_set_stored_does_not_move_an_empty_object_with_whitespace():
 
 
 def test_set_stored_survives_a_file_it_may_not_read():
-    import os
-
     if os.geteuid() == 0:
         pytest.skip("root reads anything")
     config_dir().mkdir(parents=True)
@@ -327,3 +389,23 @@ def test_write_raw_keeps_a_symlinked_config_and_its_mode(tmp_path, monkeypatch):
     assert config_path().is_symlink()
     assert Config.load(env=False).volume == 30
     assert real.stat().st_mode & 0o777 == 0o644
+
+
+@pytest.mark.parametrize(
+    ("stored", "session", "speaks"),
+    [
+        (False, "1", False),  # `keryx off` holds for a session that says otherwise
+        (False, "0", False),
+        (True, "1", True),
+        (True, "0", False),  # one session silenced
+        (None, "1", True),
+        (None, "0", False),
+    ],
+)
+def test_a_sessions_environment_can_turn_speech_off_but_not_on(
+    monkeypatch, stored, session, speaks
+):
+    if stored is not None:
+        set_stored(enabled=stored)
+    monkeypatch.setenv("KERYX_ENABLED", session)
+    assert Config.load().enabled is speaks

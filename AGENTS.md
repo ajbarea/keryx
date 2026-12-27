@@ -19,6 +19,9 @@ Run `keryx status` (or `/keryx status` in Claude Code). It prints the settings a
 | --- | --- |
 | `uv` | Run the fix line, then open a new terminal. |
 | `powershell.exe` | keryx is running outside WSL2 and cannot play audio there. |
+| `config` | `config.json` cannot be read or holds a value of the wrong type, so speech is off. The line says what and where; correct the file with the user. |
+| `log` | Marked `optional`: keryx speaks without a log. Make the folder it names writable. |
+| `ollama-host` | Marked `optional`: `KERYX_OLLAMA_HOST` is not read, or the running daemon uses another address than the settings name. Run the fix line. |
 | `ollama` | Start Ollama: the Windows app, or `ollama serve` in WSL. If it is not installed, install it from https://ollama.com/download. |
 | `model` | Run the fix line, `ollama pull <model>`. |
 | `ollama-memory` | Usually marked `optional`, so the result stays ready. It is `missing` when the KV cache is quantized but flash attention is off, since no model can load then. The drop-in in its fix line needs sudo, so the user runs it with `!`. Restarting Ollama unloads every model, so ask first. `n/a` means Ollama is not a systemd service; see docs/troubleshooting.md. |

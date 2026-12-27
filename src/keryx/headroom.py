@@ -12,6 +12,12 @@ from pathlib import Path
 NVIDIA_SMI = ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"]
 PROBE_TIMEOUT = 2
 
+# Every request to Ollama goes through this: straight to the server the settings name, never by a
+# proxy the environment names (an empty ProxyHandler turns those off, Python's urllib.request
+# docs). The daemon has the environment of the session that happened to start it, and a request
+# carries a whole reply.
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 
 def mem_available_mb(meminfo: Path = Path("/proc/meminfo")) -> int | None:
     """MemAvailable in MiB, or None when the file is unreadable or lacks it."""
@@ -42,7 +48,7 @@ def gpu_free_mb(run: Callable[..., subprocess.CompletedProcess] = subprocess.run
 
 
 def _get(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT) as resp:
+    with DIRECT.open(url, timeout=PROBE_TIMEOUT) as resp:
         return resp.read()
 
 

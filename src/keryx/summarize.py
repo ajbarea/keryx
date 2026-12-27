@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from keryx.config import Config, keep_alive_seconds
+from keryx.headroom import DIRECT
 from keryx.text import clean_for_speech, first_sentences
 
 SYSTEM_PROMPT = (
@@ -161,7 +162,7 @@ class OllamaClient:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with DIRECT.open(req, timeout=self.timeout) as resp:
                 data = json.load(resp)
         except urllib.error.HTTPError as exc:
             # 400 on 0.35.0; any status whose body names an overflow counts, in case one relays it.
@@ -195,7 +196,7 @@ class OllamaClient:
             data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=self.load_timeout) as resp:
+        with DIRECT.open(req, timeout=self.load_timeout) as resp:
             resp.read()
 
 
