@@ -90,7 +90,7 @@ def _preview(specs: list[VoiceSpec]) -> bool:
 def _set_voice(cfg: Config, arg: str | None) -> int:
     """`keryx voice`: pick a voice by preview, or set the one named in `arg`."""
     from keryx.procs import terminal_id
-    from keryx.voices import VoiceSpec, resolve, stock
+    from keryx.voices import SPECIALTY, VoiceSpec, resolve, stock
 
     if not cfg.enabled:
         print("keryx is off; `keryx on` first", file=sys.stderr)
@@ -145,7 +145,12 @@ def _set_voice(cfg: Config, arg: str | None) -> int:
         )
     # The pin is immediate; `voice` in config only leads new terminals once the daemon restarts.
     here = "this terminal now" if reply.get("pinned") else "after keryx restarts"
-    print(f"voice set to {spoken}: {here}. New terminals follow once keryx restarts.")
+    # With a voice per terminal, a specialty voice never leads (`pool()`).
+    if cfg.distinct_voices and label in SPECIALTY:
+        new = "New terminals still get the pool voices first."
+    else:
+        new = "New terminals follow once keryx restarts."
+    print(f"voice set to {spoken}: {here}. {new}")
     return 0
 
 

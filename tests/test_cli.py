@@ -700,6 +700,26 @@ def test_voice_sets_the_named_voice(voice_daemon):
     assert pinned and pinned[0]["voice"] == "af_bella"
 
 
+def test_voice_says_new_terminals_follow_a_pool_voice(voice_daemon, capsys):
+    assert cli.main(["voice", "bella"]) == 0
+    assert "New terminals follow once keryx restarts." in capsys.readouterr().out
+
+
+def test_voice_does_not_promise_new_terminals_a_specialty_voice(voice_daemon, capsys):
+    # catalogue() never lets a specialty voice lead, so new terminals start on the pool (#144).
+    assert cli.main(["voice", "nicole"]) == 0
+    out = capsys.readouterr().out
+    assert "voice set to nicole: this terminal now." in out
+    assert "New terminals follow" not in out
+    assert "New terminals still get the pool voices first." in out
+
+
+def test_voice_promises_a_specialty_voice_where_every_terminal_shares_one(voice_daemon, capsys):
+    Config(distinct_voices=False).save()
+    assert cli.main(["voice", "nicole"]) == 0
+    assert "New terminals follow once keryx restarts." in capsys.readouterr().out
+
+
 def test_voice_accepts_a_catalogue_number(voice_daemon):
     assert cli.main(["voice", "1"]) == 0
     assert Config.load().voice == "af_heart"

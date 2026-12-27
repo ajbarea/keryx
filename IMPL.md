@@ -1,10 +1,10 @@
 # IMPL
 
-## Branch test/no-live-targets: no test can reach real files
+## Branch fix/small-1226: no reply text in the log (#143), and an honest `keryx voice` (#144)
 
-- **Slice** (test setup only): `tests/conftest.py` drops inherited `GIT_*` variables and moves the default audio folder and Ollama address off the live daemon's.
-- **Verify**: `uv run pytest tests/test_git_environment.py tests/test_daemon.py`
-- **Next**: PR, a fresh Opus review until one is clean, merge.
+- **Slice**: log lines give a line's length, also when it fails; `keryx voice nicole` no longer says new terminals follow.
+- **Verify**: `uv run pytest tests/test_speaker.py tests/test_voice.py tests/test_daemon.py tests/test_cli.py`
+- **Next**: a fresh review of the PR, then merge.
 
 ## Branch feat/shared-logger-654: the daemon logs through techne's shared logger (ajbarea/techne#654)
 

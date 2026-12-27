@@ -75,8 +75,9 @@ on, or its idle exit). Other terminals keep theirs. A pick outranks klepsydra's 
 Claude Code process ends.
 
 The picker offers the rotation pool plus a few specialty voices, such as the `nicole` headphone
-voice, which come next in rotation after the pool voices. The `voice` setting itself accepts any Kokoro voice, even one
-outside the picker.
+voice, which come next in rotation after the pool voices. A specialty pick never leads new
+terminals: they still get the pool voices first. The `voice` setting itself accepts any Kokoro
+voice, even one outside the picker.
 
 A line starts with the repo's name when it comes from a different repo than the last one.
 
