@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import subprocess
+import traceback
 from collections.abc import Callable, Container
 from pathlib import Path
 from typing import Protocol
@@ -232,9 +233,15 @@ class KokoroVoice:
                 lang=spec.lang,
                 is_phonemes=spliced is not None,
             )
-        except ValueError:
-            # Kokoro's own message quotes the words it could not say, and the log keeps it.
-            raise ValueError(f"Kokoro refused {len(text)} chars at speed {self.speed:g}") from None
+        except ValueError as exc:
+            # Its message can quote the words it could not say, and the log keeps a message and
+            # what it was raised from; only its type and place are safe to pass on.
+            *_, (frame, line) = traceback.walk_tb(exc.__traceback__)
+            place = "/".join(Path(frame.f_code.co_filename).parts[-2:])
+            raise ValueError(
+                f"Kokoro refused {len(text)} chars at speed {self.speed:g}: "
+                f"{type(exc).__name__} at {place}:{line}"
+            ) from None
         # Kokoro's voices range from -19 to -23 LUFS; level them, loud enough for over music.
         return normalize(samples, rate, self.loudness), rate
 
