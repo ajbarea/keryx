@@ -33,7 +33,9 @@ Windows, reading the WAV that Kokoro wrote to `audio_dir`.
    `SessionStart` and `UserPromptSubmit` start the daemon and preload the summarizer.
    `bin/keryx-replay` runs synchronously on `UserPromptSubmit`, screens the prompt in the
    shell, and starts Python only for a short prompt that could be "say that again".
-2. **Daemon.** One daemon per machine listens on a Unix socket, guarded by a lock file so a
+   `bin/keryx-notice` runs synchronously on `SessionStart` and says what silences keryx or no
+   longer counts, since Claude Code does not show an async hook's message.
+2. **Daemon.** One daemon per config folder listens on a Unix socket, guarded by a lock file so a
    second daemon exits instead of taking over the socket. One queue serves every session.
 3. **Shorten.** The daemon strips code, tables, headings and paths. A reply of 200 characters
    or fewer is spoken as written. A longer one goes to the Ollama model, which rewrites it as

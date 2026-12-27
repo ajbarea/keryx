@@ -22,6 +22,7 @@ Run `keryx status` (or `/keryx status` in Claude Code). It prints the settings a
 | `config` | `config.json` cannot be read or holds a value of the wrong type, so speech is off. The line says what and where; correct the file with the user. |
 | `log` | Marked `optional`: keryx speaks without a log. Make the folder it names writable. |
 | `environment` | Marked `optional`: the variables it names are not read, since one daemon speaks for every session. Move their values to `config.json`. To clear them, the user removes them where they are set (a shell profile, or the `env` block of Claude Code's `settings.json`; under tmux also `tmux set-environment -gu NAME`). |
+| `daemon-version` | Marked `optional`: a daemon from an older keryx still runs and may still read `KERYX_` variables. Run the fix line, or start a new session. |
 | `daemon` | Marked `optional`: the running daemon uses another model or address than the settings name. Run the fix line. |
 | `cloud-model` | Marked `optional`: replies are sent to Ollama's servers to be shortened. Tell the user; if they did not mean that, set `model` as the fix line says, then run `keryx off` and `keryx on`. |
 | `ollama` | Start Ollama: the Windows app, or `ollama serve` in WSL. If it is not installed, install it from https://ollama.com/download. |

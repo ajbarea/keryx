@@ -19,6 +19,7 @@ import http.client
 import json
 import logging
 import os
+import shutil
 import socket
 import stat
 import threading
@@ -30,12 +31,13 @@ from keryx import applog, older, version
 from keryx.client import daemon_lock, read_all
 from keryx.config import (
     LOG_BYTES,
-    NOT_PLAIN,
     OLD_LOGS,
     Config,
+    address_failure,
     cache_dir,
     log_dir,
     move_old_logs,
+    own_mark,
     plain_address,
     socket_path,
 )
@@ -76,13 +78,6 @@ def configure_logging(to_terminal: bool) -> None:
     # The phonemizer warns on every sentence it cannot place a stress mark in. Its own level
     # cannot be set: importing it, which happens when Kokoro loads, resets it to WARNING.
     logging.getLogger("phonemizer").addFilter(errors_only)
-    # Kokoro's debug lines hold each sentence as phonemes, and it takes its level from LOG_LEVEL,
-    # which the session that started the daemon may have set for a program of its own.
-    logging.getLogger("kokoro_onnx").addFilter(no_details)
-
-
-def no_details(record: logging.LogRecord) -> bool:
-    return record.levelno >= logging.WARNING
 
 
 def errors_only(record: logging.LogRecord) -> bool:
@@ -239,11 +234,14 @@ def one_at_a_time(fn: Callable[[], None]) -> Callable[[], None]:
     return once
 
 
-def warm_failure(address: str, exc: Exception) -> tuple[str, str]:
-    """Which server did not load the model, and why, for the log. An address may hold a login, and
-    the error repeats pieces of an address it cannot read, so then only its kind is said."""
-    host = plain_address(address)
-    return host, type(exc).__name__ if "@" in address or host == NOT_PLAIN else str(exc)
+def voices_path() -> Path:
+    """Which voice each repo and terminal has. Two daemons writing one file would each lose the
+    other's; one with a config folder of its own starts from what the shared file holds."""
+    shared, own = cache_dir() / "voices.json", cache_dir() / f"voices{own_mark()}.json"
+    if not own.exists():
+        with contextlib.suppress(OSError):
+            shutil.copy(shared, own)
+    return own
 
 
 def build_speaker(
@@ -286,7 +284,7 @@ def build_speaker(
         try:
             client.warm()
         except (OSError, http.client.HTTPException, ValueError) as exc:
-            host, reason = warm_failure(cfg.ollama_host, exc)
+            host, reason = address_failure(cfg.ollama_host, exc)
             applog.event(
                 log,
                 logging.WARNING,
@@ -326,7 +324,7 @@ def build_speaker(
     # nor a handed-out one can be a voice synthesis would reject.
     book = (
         VoiceBook(
-            cache_dir() / "voices.json",
+            voices_path(),
             voice.voice.names[0],
             available=voice.has,
             reserved=cfg.reserved_voices,

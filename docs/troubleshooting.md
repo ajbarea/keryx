@@ -33,7 +33,7 @@ Other things that silence keryx:
 - uv is missing. Run `/keryx status`, which says so and prints the installer.
 - `/keryx status` shows `"enabled": false`. Run `/keryx on`. If `KERYX_ENABLED` is set to off in
   the environment, that session stays silent.
-- `/keryx status` marks `config` as `missing`: see [below](#configjson-cannot-be-read).
+- `/keryx status` marks `config` as `missing`, and each new session says so: see [below](#configjson-cannot-be-read).
 - The session is headless (`claude -p` or the Agent SDK). keryx stays silent there on purpose.
 - `audio_dir` is not on a Windows drive. Windows can only play from its own drives. A
   `\\wsl.localhost` path loaded in 10 to 12 s in the measurements and logged vsock errors.

@@ -24,8 +24,11 @@ To silence one session only, start it with `KERYX_ENABLED=false` in its environm
 then exits at once. `speak_only` (see [Configuration](configuration.md)) does the same for every
 session but the ones it names, and applies to running sessions too.
 
-`on` and `off` write only the `enabled` key to `config.json`. `off` holds for every session: it says
+`on` and `off` write only the `enabled` key to `config.json`. `off` holds for every session that uses
+that file; one started with another `XDG_CONFIG_HOME` has [its own](configuration.md). It says
 "keryx is off" once the daemon has ended, and if that takes over 30 seconds it says so and exits 1.
+When the file cannot be written, the daemon still ends, and `off` says that the next reply starts it
+again and exits 1.
 `KERYX_ENABLED` in a session's environment can turn speech off there, never on; `on` prints a note
 when it is set to off.
 

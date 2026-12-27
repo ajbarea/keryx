@@ -13,7 +13,9 @@ from keryx.daemon import VERSION, handle, one_at_a_time, request_summary, serve
 @pytest.fixture(autouse=True)
 def _own_config(tmp_path, monkeypatch):
     """The daemon reads Config.load(); keep the machine's config.json and env out of it."""
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg-isolated"))
+    # The usual config folder of this test's home, so the daemon has its plain names.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
     monkeypatch.delenv("KERYX_ENABLED", raising=False)
 
 
@@ -463,7 +465,6 @@ def clean_logging(monkeypatch):
     if applog._current is not None:
         atexit.unregister(applog._current._goodbye)
     logging.getLogger("phonemizer").removeFilter(daemon.errors_only)
-    logging.getLogger("kokoro_onnx").removeFilter(daemon.no_details)
     for h in root.handlers[:]:
         if h not in before[0]:
             root.removeHandler(h)
@@ -991,12 +992,12 @@ def test_handle_render_unknown_voice():
     ],
 )
 def test_a_failed_warm_names_the_server_and_no_login(address, host):
-    from keryx.daemon import warm_failure
+    from keryx.config import address_failure
     from keryx.summarize import OllamaClient
 
     with pytest.raises((OSError, http.client.HTTPException, ValueError)) as failed:
         OllamaClient("m", address).warm()
-    said = warm_failure(address, failed.value)
+    said = address_failure(address, failed.value)
     assert said == (host, type(failed.value).__name__)
 
 
@@ -1010,9 +1011,9 @@ def test_a_failed_warm_names_the_server_and_no_login(address, host):
     ],
 )
 def test_a_failed_warm_says_why_when_the_address_is_plain(address, said):
-    from keryx.daemon import warm_failure
+    from keryx.config import address_failure
 
-    assert warm_failure(address, OSError("refused")) == said
+    assert address_failure(address, OSError("refused")) == said
 
 
 def test_an_address_nobody_can_read_counts_as_no_loaded_model():
@@ -1045,6 +1046,20 @@ def test_the_daemon_never_takes_a_sessions_voice_as_its_default(tmp_path, monkey
     assert "KERYX_VOICE" not in seen["env"]
     # Or every later session's lines would carry this one's trace id.
     assert not {"TRACEPARENT", "TRACESTATE"} & seen["env"].keys()
+
+
+def test_the_daemon_runs_no_code_from_a_sessions_python_path(tmp_path, monkeypatch):
+    import subprocess
+
+    (tmp_path / "json.py").write_text("raise SystemExit(9)")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    seen = {}
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(kw, cmd=cmd))
+        client.spawn()
+    assert seen["cmd"][-1] == "daemon"
+    done = subprocess.run([*seen["cmd"][:-1], "no such command"], env=seen["env"], cwd="/")
+    assert done.returncode == 2  # its usage, not the session's json.py
 
 
 def test_a_hooks_say_speaks_in_the_voice_its_terminal_holds():

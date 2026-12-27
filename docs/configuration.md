@@ -5,11 +5,19 @@ description: Every keryx setting, its default, and the few a session's environme
 
 # Configuration
 
-Settings come from `~/.config/keryx/config.json`. One daemon speaks for every session, and it has the
-environment of whichever session started it, so no variable sets anything for the daemon. A session
+Settings come from `~/.config/keryx/config.json`. One daemon speaks for every session that uses that
+file, and it has the environment of whichever session started it, so no variable sets anything for
+the daemon. A session
 can set three things for itself: its voice, whether it speaks, and `speak_only`
 ([variables](#environment-variables)). `keryx status` names any other `KERYX_<FIELD>` it finds, and
-shows the model and the address the running daemon uses.
+shows the model and the address the running daemon uses. Claude Code also shows a message when a
+session starts with a variable that used to change a setting `config.json` does not have, or with a
+`config.json` that silences keryx.
+
+Sessions started with another `XDG_CONFIG_HOME` have a `config.json` of their own, and so a daemon of
+their own: neither one's settings reach the other's sessions. `keryx off`, `keryx on` and
+`keryx status` act on the daemon of the folder they run with. Two daemons hold two copies of the
+voice model and can speak at the same time.
 
 keryx never sends a request to Ollama through a proxy, whatever `http_proxy` says. The downloads
 at setup do use one.
@@ -47,11 +55,11 @@ one, with speech off unless the command is `keryx on`.
 
 | Variable | Effect |
 | --- | --- |
-| `KERYX_ENABLED` | In a session's environment, `false` keeps that session silent. It can only turn speech off, so `keryx off` holds for every session |
+| `KERYX_ENABLED` | In a session's environment, `false` keeps that session silent. It can only turn speech off, so `keryx off` holds for every session that uses the same `config.json` |
 | `KERYX_SPEAK_ONLY` | In a session's environment, that session's `speak_only`, comma-separated, in place of the file's |
 | `KERYX_LOG_LEVEL` | The least level the daemon logs, such as `debug`; `info` unless set. Read from the session that starts the daemon, for as long as that daemon runs. No level logs what a reply says |
 | `KERYX_VOICE` | In a session's environment, the voice that session asks for: its terminal holds it unless it already holds one, so a `keryx voice` pick stays. A face klepsydra gave the session outranks it ([design](design.md)). With `distinct_voices` off, each reply speaks in it. The daemon serves every session and takes its default voice from the file |
-| `XDG_CONFIG_HOME` | Moves the config directory; `config.json` and `pronounce.json` live in `$XDG_CONFIG_HOME/keryx` |
+| `XDG_CONFIG_HOME` | Moves the config directory; `config.json` and `pronounce.json` live in `$XDG_CONFIG_HOME/keryx`. Its sessions get a daemon of their own, whose socket, lock, `voices.json`, `daemon.stderr` and folder in `audio_dir` carry a mark, such as `keryx-1a2b3c4d5e6f.sock`; they share `daemon.log`. A relative path is ignored here and in the two below |
 | `XDG_CACHE_HOME` | Moves the cache directory; the daemon socket, `voices.json` and the venvs live in `$XDG_CACHE_HOME/keryx` |
 | `XDG_STATE_HOME` | Moves the state directory; `daemon.log` and `daemon.stderr` live in `$XDG_STATE_HOME/keryx/log` |
 | `CLAUDE_CODE_ENTRYPOINT` | Read, not set: a value starting with `sdk` marks a headless session (`claude -p`, the Agent SDK), which keryx keeps silent |
@@ -69,7 +77,7 @@ every setting had a variable; put those in the file instead.
 | `~/.local/state/keryx/log/daemon.stderr` | What a dying daemon wrote to stderr (an import error, a native abort); the one before it is `daemon.stderr.1` |
 | `~/.cache/keryx/voices.json` | Which voice each repo was given |
 | `~/.cache/keryx/venv-<version>-<checksum>` | One venv per plugin version and checkout |
-| `<audio_dir>` | Spoken WAVs, rotating through 8 slots; deleted when the daemon exits, and after a crash or a PC shutdown when it next starts. In a folder reached through a link they stay |
+| `<audio_dir>` | Spoken WAVs, rotating through 8 slots (in `config-<mark>` inside it with another `XDG_CONFIG_HOME`); deleted when the daemon exits, and after a crash or a PC shutdown when it next starts. In a folder reached through a link they stay |
 | `replies/` beside klepsydra's fleet folder | Each session's latest reply as a WAV, the newest 32 sessions' ([format](reply-clips.md)); `keryx off` does not delete them |
 
 Each plugin version runs in its own venv. One whose checkout has been removed is deleted the

@@ -5,7 +5,7 @@ import urllib.error
 
 import pytest
 
-from keryx import doctor
+from keryx import doctor, version
 from keryx.config import Config
 
 TAGS = json.dumps({"models": [{"name": "gemma3:4b"}]}).encode()
@@ -439,6 +439,36 @@ def test_a_broken_config_file_is_missing_with_its_reason():
     assert '"voice" is not text' in by_name(found)["config"].detail
     assert "speech is off" in by_name(found)["config"].detail
     assert str(config_path()) in by_name(found)["config"].fixes[0]
+
+
+@pytest.mark.parametrize("address", ["http://tester:hunter2@box.lan:9", "http://127.0.0.1:hunter2"])
+@pytest.mark.parametrize("answer", ["up", "refused", "cannot be read"])
+def test_no_line_holds_the_login_of_an_address(address, answer):
+    def fetch(url):
+        if answer == "refused":
+            raise urllib.error.URLError(f"no route to {address}")
+        if answer == "cannot be read":
+            raise http.client.InvalidURL(f"nonnumeric port: {address}")
+        return fetch_ok(url)
+
+    found = doctor.checks(
+        Config(ollama_host=address), which=which_all, fetch=fetch, server_env=env_none
+    )
+    assert "hunter2" not in doctor.render(found)
+    assert "ollama" in by_name(found)
+
+
+def test_an_older_daemon_is_told_since_it_reads_the_variables():
+    def told(daemon):
+        found = doctor.checks(
+            Config(), daemon=daemon, which=which_all, fetch=fetch_ok, server_env=env_none
+        )
+        return by_name(found).get("daemon-version")
+
+    old = told({"ok": True, "version": "0.0.1"})
+    assert old and "0.0.1" in old.detail and "KERYX_ variables" in old.detail
+    assert told({"ok": True, "version": version()}) is None
+    assert told(None) is None
 
 
 def test_variables_that_are_not_read_are_named(monkeypatch):

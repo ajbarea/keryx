@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import itertools
 import json
 import logging
@@ -33,19 +34,33 @@ _UNITS = {
 _DURATION_PART = re.compile(r"(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h)")
 
 
+def _xdg(name: str, usual: str) -> Path:
+    """A base folder; a relative path is ignored, as the XDG specification says to. It would name
+    one folder for a hook in a project and another for the daemon."""
+    value = os.environ.get(name, "")
+    return Path(value) if os.path.isabs(value) else Path.home() / usual
+
+
 def config_dir() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "keryx"
+    return _xdg("XDG_CONFIG_HOME", ".config") / "keryx"
+
+
+def own_mark() -> str:
+    """Empty with the usual config folder, else a mark for the names of what a daemon has to itself.
+
+    One daemon speaks for every session that shares its settings, so sessions with another config
+    folder get another daemon: one's file must not decide where the other's replies go."""
+    here, usual = (os.path.realpath(p) for p in (config_dir(), Path.home() / ".config" / "keryx"))
+    return "" if here == usual else "-" + hashlib.sha256(os.fsencode(here)).hexdigest()[:12]
 
 
 def cache_dir() -> Path:
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "keryx"
+    return _xdg("XDG_CACHE_HOME", ".cache") / "keryx"
 
 
 def log_dir() -> Path:
     """Where the daemon's logs live: XDG state data, not cache, so clearing a cache keeps them."""
-    return (
-        Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "keryx" / "log"
-    )
+    return _xdg("XDG_STATE_HOME", ".local/state") / "keryx" / "log"
 
 
 # The daemon log's bounds, for the daemon and for a hook that has to say why it is silent.
@@ -71,7 +86,7 @@ def move_old_logs(names: tuple[str, ...]) -> None:
 
 
 def socket_path() -> Path:
-    return cache_dir() / "keryx.sock"
+    return cache_dir() / f"keryx{own_mark()}.sock"
 
 
 @dataclass
@@ -147,7 +162,7 @@ class Config:
         for name in PER_SESSION if env else ():
             value = os.environ.get(variable(name))
             if value is not None:
-                wanted = _coerce(value, type(getattr(defaults, name)))
+                wanted = from_text(value, type(getattr(defaults, name)))
                 # `keryx off` is for every session, whatever one's environment says.
                 setattr(cfg, name, cfg.enabled and wanted if name == "enabled" else wanted)
         if env and (unread := unread_settings()):
@@ -235,6 +250,13 @@ def plain_address(address: str) -> str:
 
 
 NOT_PLAIN = "an address that is not a plain host"
+
+
+def address_failure(address: str, exc: Exception) -> tuple[str, str]:
+    """The server and why it could not be asked, to show or to log. An address with a login, or one
+    that cannot be read, loses the error's text as well, since that may quote it."""
+    host = plain_address(address)
+    return host, type(exc).__name__ if "@" in address or host == NOT_PLAIN else str(exc)
 
 
 def _stored() -> tuple[dict, str]:
@@ -361,12 +383,13 @@ def _fits(value: object, default: object) -> bool:
     return isinstance(value, type(default))
 
 
-def _coerce(value: str, kind: type) -> object:
+def from_text(value: str, kind: type) -> object:
+    """An environment value as a setting's type; ValueError when it is not one."""
     if kind is bool:
         return value.strip().lower() in {"1", "true", "yes", "on"}
     if kind is list:
         return [part.strip() for part in value.split(",") if part.strip()]
-    return value
+    return kind(value)
 
 
 # A speak_only file larger than this names nobody: the hook reads it on every event.

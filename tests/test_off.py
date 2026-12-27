@@ -12,7 +12,7 @@ import pytest
 
 from keryx import __main__ as cli
 from keryx import client
-from keryx.config import Config, set_stored, socket_path
+from keryx.config import Config, config_dir, set_stored, socket_path
 
 TALKING = Path(__file__).with_name("talking_daemon.py")
 LONG_LINE = " ".join(f"This is made-up sentence number {n}." for n in range(400))
@@ -173,3 +173,37 @@ def test_off_works_whatever_the_model_servers_address_is(address, capsys):
     set_stored(ollama_host=address)
     assert cli.main(["off"]) == 0
     assert "keryx is off" in capsys.readouterr().out
+
+
+@pytest.fixture
+def closed_settings():
+    if os.geteuid() == 0:
+        pytest.skip("root writes anything")
+    set_stored(model="")
+    config_dir().chmod(0o500)
+    yield
+    config_dir().chmod(0o700)
+
+
+def test_off_ends_the_daemon_even_when_it_cannot_save_that(talking, capsys):
+    daemon, _ = talking()
+    config_dir().chmod(0o500)
+    try:
+        assert cli.main(["off"]) == 1
+    finally:
+        config_dir().chmod(0o700)
+    assert daemon.wait(0.2) == 0
+    said = capsys.readouterr()
+    assert "keryx is off" not in said.out
+    assert f"could not write {config_dir() / 'config.json'}" in said.err
+    assert "the next reply starts it again" in said.err
+
+
+@pytest.mark.parametrize(
+    "command", [["on"], ["volume", "3"], ["speak-only", "a"], ["reserve", "bella"]]
+)
+def test_a_setting_that_cannot_be_saved_is_told(closed_settings, command, monkeypatch, capsys):
+    monkeypatch.setattr(client, "send_or_spawn", lambda *a: pytest.fail("a daemon was started"))
+    assert cli.main(command) == 1
+    said = capsys.readouterr()
+    assert "could not write" in said.err and said.out == ""

@@ -4,7 +4,15 @@ from dataclasses import fields
 
 import pytest
 
-from keryx.config import Config, config_dir, may_speak, set_stored
+from keryx.config import (
+    Config,
+    cache_dir,
+    config_dir,
+    log_dir,
+    may_speak,
+    set_stored,
+    socket_path,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -12,6 +20,36 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     for key in ("KERYX_ENABLED", "KERYX_VOICE", "KERYX_SPEED", "KERYX_MODEL"):
         monkeypatch.delenv(key, raising=False)
+
+
+@pytest.mark.parametrize("name", ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"])
+def test_a_relative_base_folder_is_ignored(name, monkeypatch, tmp_path):
+    """The hook runs in the session's project and the daemon in /, so it would name two folders."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    folder = {"XDG_CONFIG_HOME": config_dir, "XDG_CACHE_HOME": cache_dir, "XDG_STATE_HOME": log_dir}
+    monkeypatch.delenv(name)
+    usual = folder[name]()
+    for value in ("", "conf", "./conf", "~/conf"):
+        monkeypatch.setenv(name, value)
+        assert folder[name]() == usual
+
+
+def test_a_config_folder_of_its_own_has_a_daemon_of_its_own(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    usual = tmp_path / ".config"
+    (tmp_path / "other" / "keryx").mkdir(parents=True)
+    sockets = {}
+    for value in ("", str(usual), f"{usual}/", str(tmp_path / "other"), str(tmp_path / "third")):
+        monkeypatch.setenv("XDG_CONFIG_HOME", value)
+        sockets[value] = socket_path().name
+    # The usual folder, however it is spelled, keeps the name an older keryx's daemon has.
+    assert list(sockets.values())[:3] == ["keryx.sock"] * 3
+    assert len(set(sockets.values())) == 3
+    # The same folder by way of a link is the same settings.
+    usual.mkdir()
+    (usual / "keryx").symlink_to(tmp_path / "other" / "keryx")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "other"))
+    assert socket_path().name == "keryx.sock"
 
 
 def test_defaults_without_a_file():
@@ -209,15 +247,18 @@ def test_set_stored_keeps_a_file_it_cannot_read_beside_the_new_one(caplog):
     set_stored(enabled=False)
     assert (config_dir() / "config.json.bad").read_text() == "{broken"
     assert (config_dir() / "config.json.bad.1").read_text() == "{again"
+    # A name in use counts as taken even when it is a link to nothing.
+    (config_dir() / "config.json.bad.2").symlink_to("gone")
     (config_dir() / "config.json").write_text("{third")
     set_stored(enabled=False)
-    assert "config.json.bad.2" in caplog.text
+    assert "config.json.bad.3" in caplog.text
+    assert (config_dir() / "config.json.bad.2").is_symlink()
     assert (config_dir() / "config.json.bad.1").read_text() == "{again"
     # An empty file has nothing to keep.
     (config_dir() / "config.json").write_text("")
     set_stored(enabled=False)
     assert (config_dir() / "config.json.bad").read_text() == "{broken"
-    assert not (config_dir() / "config.json.bad.3").exists()
+    assert not (config_dir() / "config.json.bad.4").exists()
 
 
 def test_set_stored_does_not_move_an_empty_object_with_whitespace():

@@ -14,7 +14,9 @@ from keryx.voices import VoiceSpec, stock
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    # The usual config folder of this test's home, so the daemon has its plain names.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
     for key in ("KERYX_ENABLED", "KERYX_VOICE", "KERYX_MODEL", "KERYX_SPEAK_ONLY"):
@@ -1093,6 +1095,14 @@ def test_volume_refuses_invalid_values(capsys, bad):
 def test_volume_refuses_extra_arguments(capsys):
     assert cli.main(["volume", "50", "60"]) == 2
     assert "usage" in capsys.readouterr().err
+
+
+def test_status_prints_no_login(monkeypatch, capsys):
+    monkeypatch.setattr(client, "send", lambda *a, **k: {"ok": True, "version": version()})
+    set_stored(ollama_host="http://tester:hunter2@box.lan:9")
+    cli.main(["status"])
+    said = capsys.readouterr().out
+    assert "hunter2" not in said and '"ollama_host": "box.lan:9"' in said
 
 
 def test_volume_holds_whatever_one_session_says(monkeypatch, capsys):

@@ -16,8 +16,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
+from keryx import older, version
 from keryx.config import (
     Config,
+    address_failure,
     config_path,
     log_dir,
     not_read,
@@ -213,6 +215,15 @@ def checks(
         found.append(Check("optional", "environment", not_read(unread), (fix,)))
     running = daemon or {}
     stale = []
+    ours = version()
+    if running and older(running.get("version"), ours):
+        was = running.get("version") or "no version"
+        detail = (
+            f"the running daemon is an older keryx ({was}), which may still read KERYX_ variables;"
+            " the next session to start replaces it"
+        )
+        fix = "fix: keryx off, then keryx on"
+        found.append(Check("optional", "daemon-version", detail, (fix,)))
     if (used := running.get("model")) is not None and used != cfg.model:
         stale.append(f"the model {used}" if used else "no model")
     if (server := running.get("ollama_host")) and server != plain_address(cfg.ollama_host):
@@ -229,7 +240,7 @@ def checks(
         )
     in_use = dict.fromkeys((cfg.model, used or ""))  # the file's model, and the daemon's if another
     found += [_cloud(model, "Ollama's servers") for model in in_use if _in_cloud(model)]
-    host = cfg.ollama_host.rstrip("/")
+    host, shown = cfg.ollama_host.rstrip("/"), plain_address(cfg.ollama_host)
     if not cfg.model:
         found += [Check("n/a", n, "no summarizer model is set") for n in ("ollama", "model")]
     else:
@@ -244,10 +255,11 @@ def checks(
                 fix = "fix: start the Ollama app in Windows"
             else:
                 fix = f"fix: {OLLAMA_INSTALL}"
-            found.append(Check("missing", "ollama", f"{host} did not answer ({exc})", (fix,)))
+            _, why = address_failure(cfg.ollama_host, exc)
+            found.append(Check("missing", "ollama", f"{shown} did not answer ({why})", (fix,)))
             found.append(Check("n/a", "model", "Ollama is not reachable"))
         else:
-            found.append(Check("ok", "ollama", f"{host} answers"))
+            found.append(Check("ok", "ollama", f"{shown} answers"))
             pulled = cfg.model in names or f"{cfg.model}:latest" in names
             # A copy of a cloud model under a plain name still names the server it runs on.
             remote = [
@@ -272,7 +284,7 @@ def checks(
             memory = (
                 _memory(server_env())
                 if local
-                else Check("n/a", "ollama-memory", f"{host} is not this machine's Ollama")
+                else Check("n/a", "ollama-memory", f"{shown} is not this machine's Ollama")
             )
             found += [memory, _loaded(fetch, host)]
     if WINDOWS_DRIVE.match(cfg.audio_dir):

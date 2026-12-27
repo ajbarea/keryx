@@ -24,6 +24,15 @@ from keryx.voices import POOL, VoiceSpec
 
 log = logging.getLogger("keryx")
 
+
+def no_details(record: logging.LogRecord) -> bool:
+    return record.levelno >= logging.WARNING
+
+
+# Kokoro's debug lines hold each sentence as phonemes, and it takes its level from LOG_LEVEL, which
+# a session may have set for a program of its own.
+logging.getLogger("kokoro_onnx").addFilter(no_details)
+
 RELEASE = "model-files-v1.0"
 REPO = "thewh1teagle/kokoro-onnx"
 MODEL = "kokoro-v1.0.onnx"
