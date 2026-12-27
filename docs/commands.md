@@ -70,10 +70,11 @@ speak every terminal in `voice`.
 To change a voice, run `keryx voice` in a terminal (with `!` inside Claude Code): it plays a
 sample line in each voice, then asks you to pick one by number or name. `keryx voice bella` sets
 one straight away. The terminal you ran it in switches to the pick at once, and other terminals
-keep theirs. A pick outranks klepsydra's face until that Claude Code process ends. A shell outside
+keep theirs. With `distinct_voices` off, every terminal changes together, once the daemon restarts. A pick outranks klepsydra's face until that Claude Code process ends. A shell outside
 Claude Code has no voice of its own to switch, and keryx says so.
 
-The pick also becomes the `voice` setting. Files from `keryx say --out` use it at once. The daemon
+The pick also becomes the `voice` setting. Files from `keryx say --out` use it at once,
+unless `KERYX_VOICE` names another. The daemon
 uses it once it restarts (`keryx off`, then on, or its idle exit):
 
 | Pick | What a new terminal gets after the restart |

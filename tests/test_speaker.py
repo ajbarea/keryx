@@ -218,7 +218,7 @@ def test_a_line_that_fails_is_logged_by_length_not_by_its_words(tmp_path, caplog
     said = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
     assert "could not shorten 13 chars" in said
     assert said.count("could not synthesize 13 chars") >= 2
-    assert "Dana" not in caplog.text
+    assert "Dana" not in caplog.text + repr([vars(r) for r in caplog.records])
 
 
 def test_a_synthesis_error_does_not_silence_later_speech(tmp_path):

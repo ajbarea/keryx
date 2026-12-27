@@ -860,7 +860,8 @@ def test_a_short_reply_is_logged_by_length_and_path_only(monkeypatch, caplog):
         line = built.shorten("The password reset for **Dana** is done.")
     assert line == "The password reset for Dana is done."
     assert "shortened 40 chars to 36 (direct)" in caplog.text
-    assert "Dana" not in caplog.text
+    # The fields go to daemon.log too, not only the message.
+    assert "Dana" not in caplog.text + repr([vars(r) for r in caplog.records])
 
 
 def test_warm_does_not_load_the_model_when_memory_is_low(monkeypatch, caplog):

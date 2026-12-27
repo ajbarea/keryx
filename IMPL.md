@@ -4,9 +4,9 @@
 
 - **Slice**: log lines give a line's length, also when it fails, and Kokoro's error by type and place only.
   `keryx voice` says who speaks in the pick, in every case (`_voice_set`; the table is `CASES` in `tests/test_set_voice.py`).
-- **Done**: the findings of the first review (message, docs, error cause, PR body).
+- **Done**: the findings of both reviews (message, docs, error cause, PR body; the log tests read the fields too).
 - **Verify**: `uv run pytest tests/test_set_voice.py tests/test_voice.py tests/test_speaker.py tests/test_daemon.py tests/test_cli.py`
-- **Next**: a fresh review of the PR, then merge. Open question, not in this PR: a specialty pick made outside
+- **Next**: a short check of the last wording changes, then merge. Open question (#153), not in this PR: a specialty pick made outside
   Claude Code is heard only in files, since `pool()` never lets one lead.
 
 ## Branch feat/shared-logger-654: the daemon logs through techne's shared logger (ajbarea/techne#654)
