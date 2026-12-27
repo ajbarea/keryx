@@ -8,11 +8,19 @@ only the standard library.
 from __future__ import annotations
 
 import json
-import logging
 import os
+import re
 import sys
 
-from keryx.config import Config, config_path, from_text, may_speak, unread_settings, variable
+from keryx.config import (
+    Config,
+    config_path,
+    from_text,
+    may_speak,
+    plain_address,
+    unread_settings,
+    variable,
+)
 
 
 def lost_settings(cfg: Config) -> dict[str, object]:
@@ -22,10 +30,20 @@ def lost_settings(cfg: Config) -> dict[str, object]:
         try:
             asked = from_text(os.environ[variable(name)], type(getattr(Config(), name)))
         except ValueError:
-            continue  # it was not used before either
+            continue  # never a usable value
         if asked != getattr(cfg, name):
             lost[name] = asked
     return lost
+
+
+def to_show(name: str, value: object) -> str:
+    """A setting's value as `config.json` holds it. An address may hold a login or a key, and this
+    is shown and kept with the session, so one is given whole only when it is a host and port."""
+    if name == "ollama_host":
+        bare = re.sub(r"^https?://", "", str(value)).rstrip("/")
+        if bare != plain_address(str(value)):
+            return "..."
+    return json.dumps(value)
 
 
 def notice(cfg: Config) -> str:
@@ -38,11 +56,7 @@ def notice(cfg: Config) -> str:
     lost = lost_settings(cfg)
     if not lost or not cfg.enabled:
         return ""
-    # An address may hold a login, and this is shown and kept with the session.
-    shown = ", ".join(
-        f'"{name}": {json.dumps(value) if "@" not in str(value) else "..."}'
-        for name, value in lost.items()
-    )
+    shown = ", ".join(f'"{name}": {to_show(name, value)}' for name, value in lost.items())
     path = config_path()
     how = f"add {shown} to {path}" if path.exists() else f"create {path} with {{{shown}}}"
     message = (
@@ -59,7 +73,6 @@ def notice(cfg: Config) -> str:
 
 
 def main() -> int:
-    logging.disable()  # the message says it; nothing else belongs on a hook's output
     try:
         event = json.loads(sys.stdin.read())
     except ValueError:

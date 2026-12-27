@@ -8,7 +8,8 @@
   a killed daemon go at the next start; `keryx off` takes 30 s at most, else exits 1; a closed log folder no
   longer silences keryx; docs corrected. A config folder other than `~/.config/keryx` has a daemon of its own
   (`config.own_mark` in the names of its socket, lock, voices, stderr and audio folder). `bin/keryx-notice` is a
-  hook Claude Code waits for, since it does not show an async hook's message.
+  hook Claude Code waits for, since it does not show an async hook's message. Hooks and commands no longer import
+  Python files from the folder they start in (`test_start_folder`).
 - **Done**: code, docs and tests (`test_local_model`, `test_off`, `test_leftover_audio`, `test_closed_log_folder`,
   `test_config`, `test_cli`, `test_doctor`). A few start a daemon of their own, without sound, voice model or network.
 - **Next**: review, merge, then release 0.14.0; its notes are drafted in PR #154.

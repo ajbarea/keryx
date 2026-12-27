@@ -62,7 +62,7 @@ hide:
       <div class="pipeline-step">
         <span class="step-icon material-symbols-outlined">memory</span>
         <span class="step-label">Daemon</span>
-        <span class="step-note">One per machine, one queue</span>
+        <span class="step-note">One for all sessions, one queue</span>
       </div>
       <span class="pipeline-arrow material-symbols-outlined" aria-hidden="true">arrow_forward</span>
       <div class="pipeline-step">

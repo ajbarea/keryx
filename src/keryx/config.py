@@ -127,6 +127,9 @@ class Config:
 
     # Not a setting: what is wrong with the file this was loaded from, which turns speech off.
     problem = ""
+    # Nor is this: where ducked volumes are noted when not in `audio_dir`. Daemons with a clip
+    # folder each share it, or one would save what another has lowered as the volume to go back to.
+    duck_dir = ""
 
     @classmethod
     def load(cls, env: bool = True) -> Config:
@@ -244,7 +247,7 @@ def not_read(names: list[str]) -> str:
 def plain_address(address: str) -> str:
     """The host and port of a server address, to show or to log: it may hold a login."""
     found = re.fullmatch(
-        r"(?:https?://)?([\w.-]+|\[[\da-fA-F:]+\])(:\d{1,5})?/*", address.rpartition("@")[2]
+        r"(?:https?://)?(?:[^/?#]*@)?([\w.-]+|\[[\da-fA-F:]+\])(:\d{1,5})?/*", address
     )
     return found[1] + (found[2] or "") if found else NOT_PLAIN
 
@@ -389,6 +392,8 @@ def from_text(value: str, kind: type) -> object:
         return value.strip().lower() in {"1", "true", "yes", "on"}
     if kind is list:
         return [part.strip() for part in value.split(",") if part.strip()]
+    if kind is float and not math.isfinite(float(value)):
+        raise ValueError(value)  # the file refuses it too
     return kind(value)
 
 

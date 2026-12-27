@@ -32,8 +32,8 @@ Python packages.
 4. **Play.** A long-lived PowerShell process plays each WAV on the Windows side.
 
 It also speaks permission prompts ("I need your permission to use Bash"), and stops talking
-when you send a new prompt. One daemon serves every Claude session on the machine, so
-sessions never talk over each other; a line starts with the repo's name when it comes from a
+when you send a new prompt. One daemon serves every Claude session that shares your
+settings, so they never talk over each other; a line starts with the repo's name when it comes from a
 different repo than the last one.
 
 Audio goes through Windows because WSLg's PulseAudio sink suspends when idle and then drops

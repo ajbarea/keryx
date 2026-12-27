@@ -8,9 +8,11 @@ if ! command -v uv >/dev/null 2>&1; then
   printf '{"systemMessage": "keryx needs uv: %s"}\n' 'curl -LsSf https://astral.sh/uv/install.sh | sh'
   exit 0
 fi
-[ -n "${!KERYX_*}" ] || [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/keryx/config.json" ] \
-  || [ -L "${XDG_CONFIG_HOME:-$HOME/.config}/keryx/config.json" ] || exit 0
+config="${XDG_CONFIG_HOME:-}"
+[[ "$config" == /* ]] || config="$HOME/.config" # a relative path is ignored, as keryx.config does
+config="$config/keryx/config.json"
+[ -n "${!KERYX_*}" ] || [ -e "$config" ] || [ -L "$config" ] || exit 0
 root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-# Any Python on the PC will do, but not one from the project the session is in.
-python="$(uv python find --system --offline --no-project --no-config '>=3.12,<3.14' 2>/dev/null)" || exit 0
+# Any Python on the PC will do, but not one from the project the session is in, nor its settings.
+python="$(uv python find --system --no-config '>=3.12,<3.14' 2>/dev/null)" || exit 0
 PYTHONPATH="$root/src" exec "$python" -P -m keryx.notice 2>/dev/null

@@ -12,7 +12,7 @@ Repo-specific facts the techne skills read. Logic lives in the skills; only fact
   speaking, replies, player, loudness, pronounce, procs, doctor, config; `ducker.cs` is compiled on
   the Windows side). Plugin surface: `.claude-plugin/plugin.json`, `hooks/hooks.json`,
   `hooks/register.ts` (the `/keryx` mod command), `hooks.json` (Antigravity's hooks),
-  `skills/pronounce/`, `bin/keryx`, `bin/keryx-replay`. `eval/` holds the summarizer evaluation.
+  `skills/pronounce/`, `bin/keryx`, `bin/keryx-replay`, `bin/keryx-notice`. `eval/` holds the summarizer evaluation.
 - language: Python (>=3.12,<3.14); CI matrix covers 3.12 and 3.13. TypeScript for the hooks
   module.
 - toolchain: uv, ruff (format + lint), ty (types), pytest

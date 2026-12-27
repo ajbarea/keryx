@@ -58,8 +58,8 @@ def spawn() -> subprocess.Popen:
         with contextlib.suppress(OSError):  # /dev/null is not ours to change
             os.fchmod(fd, 0o600)  # open's mode applies only to a file it creates
         return subprocess.Popen(
-            # -E: a session's PYTHONPATH is for its own project, not for code to run here.
-            [sys.executable, "-E", "-m", "keryx", "daemon"],
+            # -I: a session's PYTHONPATH is for its own project, not for code to run here.
+            [sys.executable, "-I", "-m", "keryx", "daemon"],
             stdin=subprocess.DEVNULL,
             stdout=fd,
             stderr=fd,
@@ -166,16 +166,18 @@ def daemon_lock(sock_path: Path | None = None) -> Path:
     return (sock_path or socket_path()).with_suffix(".lock")
 
 
-def retire_shared() -> Path | None:
-    """Tell a daemon from an older keryx to quit, and return its socket. That keryx had one daemon
-    for every config folder, which a session with a folder of its own no longer finds at its own
-    socket."""
-    from keryx import version
+# The first keryx with a daemon for each config folder.
+FOLDERS_SINCE = "0.14.0"
 
+
+def retire_shared() -> Path | None:
+    """Tell a daemon from before `FOLDERS_SINCE` to quit, and return its socket. It was the one
+    daemon for every config folder, and a session with a folder of its own no longer finds it at
+    its own socket. A later one there is the usual folder's own, whatever its version."""
     shared = cache_dir() / "keryx.sock"
     if shared != socket_path():
         with contextlib.suppress(OSError, ValueError):
-            if predates(send({"op": "ping"}, shared), version()):
+            if predates(send({"op": "ping"}, shared), FOLDERS_SINCE):
                 send({"op": "quit"}, shared)
                 return shared
     return None

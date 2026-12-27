@@ -138,9 +138,11 @@ class WindowsPlayer:
         audio_dir: Path | None = None,
         duck_apps: tuple[str, ...] = (),
         duck_ratio: float = 1.0,
+        duck_dir: Path | None = None,
     ):
         """Ducks `duck_apps` (process names) to `duck_ratio` of their volume while speaking;
-        ducking needs `audio_dir` on a Windows drive for its source and state files."""
+        ducking needs `audio_dir` on a Windows drive for its source and state files. Players that
+        may speak at once share the state file, in `duck_dir`."""
         state = source = ""
         self._duck = ""
         with contextlib.suppress(ValueError):
@@ -158,7 +160,7 @@ class WindowsPlayer:
                 code = resources.files("keryx").joinpath("ducker.cs").read_text()
                 (audio_dir / DUCKER_SOURCE).write_text(code)
                 source = windows_path(audio_dir / DUCKER_SOURCE)
-                state = windows_path(audio_dir / DUCK_STATE)
+                state = windows_path((duck_dir or audio_dir) / DUCK_STATE)
                 self._duck = f"duck {duck_ratio:g} {','.join(duck_apps)}"
         script = _PS_LOOP.replace("@STATE@", _quoted(state)).replace("@SOURCE@", _quoted(source))
         self._cmd = [powershell, "-NoProfile", "-NonInteractive", "-Command", script]

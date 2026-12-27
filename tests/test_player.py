@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -325,6 +326,88 @@ def test_an_audio_dir_too_long_for_mci_is_reported_at_start(tmp_path, caplog, mo
 def test_the_default_audio_dir_fits_mci(shipped):
     default = player_mod.windows_path(Path(shipped.audio_dir) / "keryx-0.wav")
     assert len(default) < player_mod.MCI_PATH_LIMIT
+
+
+def test_players_with_a_clip_folder_each_note_volumes_in_one_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(player_mod, "windows_path", str)
+    alone = WindowsPlayer("x", tmp_path, ("Spotify",), 0.25)
+    other = WindowsPlayer("x", tmp_path / "config-1", ("Spotify",), 0.25, duck_dir=tmp_path)
+    note = f"$state = '{tmp_path / player_mod.DUCK_STATE}'"
+    assert note in alone._cmd[-1] and note in other._cmd[-1]
+
+
+# One app whose volume is `Level`, in place of Windows' audio sessions.
+ONE_APP = """
+    public static float Level = 1f;
+    class App : IKeryxSimpleVolume {
+        public int SetMasterVolume(float level, ref Guid ctx) { Level = level; return 0; }
+        public int GetMasterVolume(out float level) {
+            level = Level; Thread.Sleep(1); return 0;  // time for another daemon to act
+        }
+    }
+    static List<Session> Sessions(ICollection<string> apps) {
+        return new List<Session> { new Session { Id = "app", Volume = new App() } };
+    }
+    static void Release(List<Session> sessions) {}
+    // A daemon ends while it changes the volume.
+    public static void Die() {
+        var thread = new Thread(() => { Held = new Mutex(false, "KeryxDucker"); Held.WaitOne(); });
+        thread.Start(); thread.Join();
+    }
+    static Mutex Held;
+    // Each thread is a daemon that speaks `lines` times; a Mutex is held by a thread.
+    public static void Speak(string state, int daemons, int lines) {
+        var all = new List<Thread>();
+        for (int d = 0; d < daemons; d++) {
+            var thread = new Thread(() => {
+                for (int i = 0; i < lines; i++) { Duck(state, "app", 0.25f); Unduck(state); }
+            });
+            thread.Start(); all.Add(thread);
+        }
+        foreach (var thread in all) thread.Join();
+    }
+"""
+
+
+@pytest.mark.skipif(not shutil.which("pwsh"), reason="needs PowerShell")
+def test_daemons_that_speak_at_once_put_the_music_back(tmp_path):
+    source = (Path(player_mod.__file__).parent / "ducker.cs").read_text()
+    start, end = source.index("    // Audio sessions on every"), source.index("    // One process")
+    (tmp_path / "ducker.cs").write_text(source[:start] + ONE_APP + source[end:])
+    (tmp_path / "run.ps1").write_text("""
+        $ErrorActionPreference = 'Stop'
+        Add-Type -Path "$PSScriptRoot/ducker.cs"
+        $s = "$PSScriptRoot/state"
+        function Say($what) { "$what $([KeryxDucker]::Level) $(Test-Path $s)" }
+        function Duck { [void][KeryxDucker]::Duck($s, 'app', 0.25) }
+        function Unduck { [void][KeryxDucker]::Unduck($s) }
+        Duck; Duck; Duck; Say 'three speak'
+        Unduck; Unduck; Unduck; Say 'three done'
+        Duck; Duck; Say 'one of two crashes'
+        Unduck; Say 'the other is done'
+        Duck; Say 'the only one crashes'
+        Unduck; Say 'the next one starts'
+        Duck; [KeryxDucker]::Die(); Unduck; Say 'one ends halfway'
+        [KeryxDucker]::Speak($s, 3, 300); Say 'all at once'
+    """)
+    home = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "POWERSHELL_TELEMETRY_OPTOUT": "1"}
+    done = subprocess.run(
+        ["pwsh", "-NoProfile", "-File", str(tmp_path / "run.ps1")],
+        capture_output=True,
+        text=True,
+        env=home,
+        timeout=120,
+    )
+    assert done.stdout.splitlines() == [
+        "three speak 0.25 True",
+        "three done 1 False",
+        "one of two crashes 0.25 True",
+        "the other is done 1 False",
+        "the only one crashes 0.25 True",
+        "the next one starts 1 False",
+        "one ends halfway 1 False",
+        "all at once 1 False",
+    ], done.stderr
 
 
 def test_the_ducker_releases_a_devices_objects_on_every_path_out_of_it():

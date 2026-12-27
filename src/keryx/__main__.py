@@ -666,6 +666,7 @@ def main(argv: list[str] | None = None) -> int:
                 _log_problem(cfg.problem)
                 return 0
             if mark := own_mark():  # two daemons in one folder would play each other's clips
+                cfg.duck_dir = cfg.audio_dir
                 cfg.audio_dir = str(Path(cfg.audio_dir) / f"config{mark}")
             return 0 if daemon.serve(cfg) else client.LOCK_BUSY_EXIT
         except Exception:

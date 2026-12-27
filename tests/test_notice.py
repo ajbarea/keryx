@@ -49,6 +49,22 @@ def test_a_variable_that_kept_no_clips_is_told_with_what_to_do():
     assert start(KERYX_REPLY_CLIPS="0") == ""  # done as it said
 
 
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        ("http://box:9", '"http://box:9"'),
+        ("https://box/", '"https://box/"'),
+        ("box:9", '"box:9"'),
+        ("http://box:9/?api_key=hunter2", "..."),
+        ("http://box:9/hunter2/v1", "..."),
+        ("http://h/?e=a@hunter2", "..."),
+        ("http://hunter2@box:9", "..."),
+    ],
+)
+def test_an_address_is_shown_only_when_it_is_a_host_and_port(address, shown):
+    assert f'{{"ollama_host": {shown}}}' in start(KERYX_OLLAMA_HOST=address)
+
+
 def test_every_variable_that_now_counts_for_nothing_is_told_without_a_login():
     said = start(
         KERYX_SPEED="1.3", KERYX_DUCK_APPS="a,b", KERYX_OLLAMA_HOST="http://tester:hunter2@box:9"
@@ -65,6 +81,8 @@ def test_every_variable_that_now_counts_for_nothing_is_told_without_a_login():
         {"KERYX_VOICE": "bf_emma", "KERYX_LOG_LEVEL": "debug"},
         {"KERYX_SPEED": "1.0"},  # what it is anyway
         {"KERYX_SPEED": "fast"},  # never counted
+        {"KERYX_SPEED": "nan"},  # the file refuses it too
+        {"KERYX_LOUDNESS": "-inf"},
         {"KERYX_REPLY_CLIPS": "0", "KERYX_ENABLED": "false"},
         {"KERYX_REPLY_CLIPS": "0", "KERYX_SPEAK_ONLY": "another"},
         {"KERYX_REPLY_CLIPS": "0", "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"},
@@ -100,6 +118,33 @@ def test_nothing_the_session_brings_along_runs(tmp_path):
         assert "KERYX_SPEED" in start(KERYX_SPEED="1.3", PYTHONPATH=str(tmp_path))
     finally:
         os.chdir(cwd)
+
+
+def test_a_relative_config_folder_does_not_hide_a_broken_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", "conf")
+    config_path().parent.mkdir(parents=True)
+    config_path().write_text("{broken")
+    assert str(tmp_path / ".config") in start()
+
+
+def test_uv_settings_where_a_session_runs_do_not_count(monkeypatch, tmp_path):
+    (tmp_path / "uv.toml").write_text('required-version = "==0.0.1"')
+    monkeypatch.chdir(tmp_path)
+    assert "KERYX_SPEED" in start(KERYX_SPEED="1.3")
+
+
+def test_without_a_python_it_is_quiet_and_fetches_none(tmp_path):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name in ("bash", "uv", "dirname", "readlink"):
+        found = shutil.which(name)
+        assert found
+        (tools / name).symlink_to(found)
+    pythons = tmp_path / "pythons"
+    env = {"PATH": str(tools), "UV_PYTHON_INSTALL_DIR": str(pythons), "HOME": str(tmp_path)}
+    assert start(KERYX_SPEED="1.3", **env) == ""
+    assert not pythons.exists() or not [p for p in pythons.iterdir() if p.is_dir()]
 
 
 def test_without_uv_the_installer_is_named(tmp_path):

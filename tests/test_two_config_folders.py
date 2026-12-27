@@ -11,7 +11,7 @@ import pytest
 from test_local_model import TALE, listen, ping  # noqa: F401 - a fixture
 
 from keryx import __main__ as cli
-from keryx import client, version
+from keryx import client
 from keryx.config import Config, cache_dir, log_dir, own_mark, set_stored, socket_path
 
 
@@ -110,13 +110,20 @@ def test_two_daemons_do_not_write_one_anothers_clips(folder, monkeypatch, tmp_pa
 
     monkeypatch.setattr(daemon, "configure_logging", lambda **_: None)
     folders = []
-    monkeypatch.setattr(daemon, "serve", lambda cfg: folders.append(cfg.audio_dir) or True)
+    monkeypatch.setattr(
+        daemon,
+        "serve",
+        lambda cfg: folders.append((cfg.audio_dir, cfg.duck_dir or cfg.audio_dir)) or True,
+    )
     for name in ("usual", "other", "third"):
         folder(name)
         set_stored(audio_dir="/mnt/z/a")
         assert cli.main(["daemon"]) == 0
-    assert folders[0] == "/mnt/z/a" and len(set(folders)) == 3
-    assert all(Path(f).parent == Path("/mnt/z/a") for f in folders[1:])
+    clips = [clip for clip, _ in folders]
+    assert clips[0] == "/mnt/z/a" and len(set(clips)) == 3
+    assert all(Path(f).parent == Path("/mnt/z/a") for f in clips[1:])
+    # Ducked volumes are noted in one place, or one daemon saves what another has lowered.
+    assert {ducked for _, ducked in folders} == {"/mnt/z/a"}
 
 
 def test_a_new_folders_daemon_starts_from_the_voices_already_given(folder):
@@ -134,15 +141,17 @@ def test_a_new_folders_daemon_starts_from_the_voices_already_given(folder):
     assert voices_path().read_text() == "given"
 
 
-@pytest.mark.parametrize("theirs", ["0.0.1", None, "ours"])
+@pytest.mark.parametrize("theirs", ["0.13.0", None, "0.14.0", "0.14.1"])
 @pytest.mark.parametrize("how", ["a session starts", "off"])
 def test_an_older_daemon_for_all_folders_is_ended(folder, monkeypatch, theirs, how):
-    """0.13.0 had one daemon at keryx.sock whatever the config folder."""
+    """0.13.0 had one daemon at keryx.sock whatever the config folder; from 0.14.0 the one there is
+    the usual folder's own, and stays even when this keryx is newer."""
+    monkeypatch.setattr("keryx.version", lambda: "0.14.1")
     folder("other")
     assert own_mark()
     set_stored(model="")
     shared, sent = cache_dir() / "keryx.sock", []
-    pong = {"ok": True, "version": version() if theirs == "ours" else theirs}
+    pong = {"ok": True, "version": theirs}
 
     def send(request, sock_path=None, timeout=5.0):
         if sock_path == shared:
@@ -151,12 +160,12 @@ def test_an_older_daemon_for_all_folders_is_ended(folder, monkeypatch, theirs, h
         raise FileNotFoundError
 
     monkeypatch.setattr(client, "send", send)
-    monkeypatch.setattr(client, "send_or_spawn", lambda request: {"version": version()})
+    monkeypatch.setattr(client, "send_or_spawn", lambda request: {"version": "0.14.1"})
     if how == "off":
         assert cli.main(["off"]) == 0
     else:
-        client.current({"op": "warm", "version": version()})
-    assert sent == (["ping"] if theirs == "ours" else ["ping", "quit"])
+        client.current({"op": "warm", "version": "0.14.1"})
+    assert sent == (["ping", "quit"] if theirs in ("0.13.0", None) else ["ping"])
 
 
 def test_off_waits_for_the_older_daemon_too(folder, monkeypatch, capsys):

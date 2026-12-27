@@ -2,6 +2,7 @@ import http.client
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -814,6 +815,7 @@ class _Built:
         self.generated = []
         self.warmed = []
         self.during_warm = None
+        self.player_args = {}
         owner = self
 
         class Client:
@@ -836,7 +838,7 @@ class _Built:
         for name, fake in {
             "OllamaClient": Client,
             "Speaker": Sp,
-            "WindowsPlayer": lambda **kw: None,
+            "WindowsPlayer": self.player_args.update,
             "KokoroVoice": lambda *a: type(
                 "V", (), {"voice": type("N", (), {"names": ["x"]}), "has": lambda self, n: True}
             )(),
@@ -849,6 +851,14 @@ class _Built:
         _speaker, _player, warm = daemon.build_speaker(cfg, self.state)
         assert warm is not None
         self.warm = warm
+
+
+def test_the_player_notes_ducked_volumes_where_the_other_daemons_do(monkeypatch):
+    cfg = Config(audio_dir="/mnt/z/a/config-1", distinct_voices=False)
+    assert _Built(monkeypatch, cfg).player_args["duck_dir"] == Path("/mnt/z/a/config-1")
+    cfg.duck_dir = "/mnt/z/a"
+    built = _Built(monkeypatch, cfg).player_args
+    assert (built["audio_dir"], built["duck_dir"]) == (Path("/mnt/z/a/config-1"), Path("/mnt/z/a"))
 
 
 def test_the_speaker_voice_book_keeps_the_configured_reserved_voices(monkeypatch):
@@ -986,7 +996,7 @@ def test_handle_render_unknown_voice():
     ("address", "host"),
     [
         ("http://tester:hunter2@localhost", "localhost"),
-        ("tester/hunter2@localhost", "localhost"),
+        ("tester/hunter2@localhost", "an address that is not a plain host"),
         ("http://tester:hunter2@localhost:x", "an address that is not a plain host"),
         ("http://tester:hunter2", "an address that is not a plain host"),
     ],

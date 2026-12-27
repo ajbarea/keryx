@@ -17,7 +17,9 @@ session starts with a variable that used to change a setting `config.json` does 
 Sessions started with another `XDG_CONFIG_HOME` have a `config.json` of their own, and so a daemon of
 their own: neither one's settings reach the other's sessions. `keryx off`, `keryx on` and
 `keryx status` act on the daemon of the folder they run with. Two daemons hold two copies of the
-voice model and can speak at the same time.
+voice model and can speak at the same time; the music then comes back when the first of them is done.
+Sessions with another `HOME` but the same `XDG_CACHE_HOME` do share one daemon, and so the settings of
+whichever started it.
 
 keryx never sends a request to Ollama through a proxy, whatever `http_proxy` says. The downloads
 at setup do use one.

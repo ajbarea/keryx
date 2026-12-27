@@ -203,7 +203,8 @@ session's instance id, original and lowered volume to `keryx-ducked.txt` before 
 anything; an unduck restores a session only if its
 volume is still the lowered one, so a level changed by hand meanwhile is kept. A new player
 restores anything that file still records, and the loop restores again when its stdin
-closes, so a crash cannot leave the music down; a player restarted mid-speech ducks again. The speaker ducks before the first clip of a
+closes, so a crash cannot leave the music down. Daemons with a config folder each share that file,
+so the first of two that speak at once lowers the music and the first to finish restores it; a player restarted mid-speech ducks again. The speaker ducks before the first clip of a
 run of speech and restores after 1 s with nothing queued, being synthesized or playing; a
 reply still waiting on the summarizer does not hold the music down.
 
@@ -222,7 +223,7 @@ unduck started a new player that restored it 3.1 s later. AJ confirmed the 25% l
   replaced with the current code. `Stop` sends the reply. `Notification` sends permission
   and elicitation prompts. `UserPromptSubmit` stops that session's speech, starts the daemon if needed, and
   preloads the summarizer, since a reply is coming.
-- **One daemon per machine** on a Unix socket, guarded by a lock file so a second daemon
+- **One daemon per config folder** on a Unix socket, guarded by a lock file so a second daemon
   exits instead of taking over the socket.
 - **One queue** serves every session. A new prompt cancels only that session's speech.
 - **Cold start.** Loading `gemma3:4b` took 4 to 14 s with the model file in the page cache,

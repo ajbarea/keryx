@@ -145,4 +145,9 @@ def test_the_address_status_shows_holds_no_login():
 
     assert plain_address("http://tester:hunter2@localhost:11434/") == "localhost:11434"
     assert "hunter2" not in plain_address("http://tester:hunter2")
+    assert plain_address("http://tester:hunter@2@box:9") == "box:9"
+    for tail in ("/?key=hunter2", "?key=a@hunter2", "/?key=a@hunter2", "/v1/hunter2", "#a@hunter2"):
+        assert (
+            plain_address(f"http://localhost:11434{tail}") == "an address that is not a plain host"
+        )
     assert plain_address(Config().ollama_host) == "[::1]:9"
