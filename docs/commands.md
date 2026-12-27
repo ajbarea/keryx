@@ -24,8 +24,13 @@ To silence one session only, start it with `KERYX_ENABLED=false` in its environm
 then exits at once. `speak_only` (see [Configuration](configuration.md)) does the same for every
 session but the ones it names, and applies to running sessions too.
 
-`on` and `off` write only the `enabled` key to `config.json`. If `KERYX_ENABLED` is set in the
-environment, it overrides the file, and keryx prints a note saying so.
+`on` and `off` write only the `enabled` key to `config.json`. `off` holds for every session that uses
+that file; one started with another `XDG_CONFIG_HOME` has [its own](configuration.md). It says
+"keryx is off" once the daemon has ended, and if that takes over 30 seconds it says so and exits 1.
+When the file cannot be written, the daemon still ends, and `off` says that the next reply starts it
+again and exits 1.
+`KERYX_ENABLED` in a session's environment can turn speech off there, never on; `on` prints a note
+when it is set to off.
 
 ## Shell commands
 
@@ -33,7 +38,7 @@ The same `keryx` binary runs from a shell:
 
 | Command | What it does |
 | --- | --- |
-| `keryx on`, `keryx off` | Turn speech on or off |
+| `keryx on`, `keryx off` | Turn speech on or off (exit 1 if it stays the other way) |
 | `keryx speak-only [ID\|FILE ...]` | Let only these sessions speak. An argument with a `/`, or naming something that exists here, is stored as an absolute path (a folder is refused; a note if it is not a file yet); anything else is a session id. `--everyone` lets every session speak again; no argument shows the list |
 | `keryx reserve [VOICE ...]` | Hand these voices (a name, such as `michael`, or `am_michael`) to a session only when it asks with `KERYX_VOICE` or klepsydra gave it that face: never from the rotation or a repo's home voice. `--none` clears the list; no argument shows it. The daemon reads it when it starts |
 | `keryx status` | Show settings, whether the daemon is up, and one line per setup check (exit 1 if one is missing) |

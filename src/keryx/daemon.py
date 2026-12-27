@@ -14,22 +14,36 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import http.client
 import json
 import logging
 import os
-import re
+import shutil
 import socket
+import stat
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 from keryx import applog, older, version
-from keryx.client import read_all
-from keryx.config import Config, cache_dir, log_dir, move_old_logs, socket_path
+from keryx.client import daemon_lock, read_all
+from keryx.config import (
+    LOG_BYTES,
+    OLD_LOGS,
+    Config,
+    address_failure,
+    cache_dir,
+    log_dir,
+    move_old_logs,
+    own_mark,
+    plain_address,
+    socket_path,
+)
 from keryx.headroom import gpu_free_mb, low_memory, mem_available_mb, model_loaded
 from keryx.player import WindowsPlayer
+from keryx.procs import process_id
 from keryx.pronounce import Lexicon
 from keryx.replies import ReplyClips, replies_dir
 from keryx.speaker import Speaker, SpeechQueue, Utterance, slot_names
@@ -41,8 +55,6 @@ from keryx.voices import SELECTABLE, VoiceBook, VoiceSpec, holder
 log = logging.getLogger("keryx")
 
 IDLE_EXIT_SECONDS = 4 * 3600
-LOG_BYTES = 1_000_000  # per file
-OLD_LOGS = 5  # files kept beside the current one
 VERSION = version()
 
 
@@ -222,13 +234,14 @@ def one_at_a_time(fn: Callable[[], None]) -> Callable[[], None]:
     return once
 
 
-def warm_failure(address: str, exc: Exception) -> tuple[str, str]:
-    """Which server did not load the model, and why, for the log. An address may hold a login, and
-    the error repeats pieces of an address it cannot read, so then only its kind is said."""
-    login, _, rest = address.rpartition("@")
-    found = re.fullmatch(r"(?:https?://)?([\w.-]+|\[[\da-fA-F:]+\])(:\d{1,5})?/*", rest)
-    host = found[1] + (found[2] or "") if found else "an address that is not a plain host"
-    return host, type(exc).__name__ if login or not found else str(exc)
+def voices_path() -> Path:
+    """Which voice each repo and terminal has. Two daemons writing one file would each lose the
+    other's; one with a config folder of its own starts from what the shared file holds."""
+    shared, own = cache_dir() / "voices.json", cache_dir() / f"voices{own_mark()}.json"
+    if not own.exists():
+        with contextlib.suppress(OSError):
+            shutil.copy(shared, own)
+    return own
 
 
 def build_speaker(
@@ -271,7 +284,7 @@ def build_speaker(
         try:
             client.warm()
         except (OSError, http.client.HTTPException, ValueError) as exc:
-            host, reason = warm_failure(cfg.ollama_host, exc)
+            host, reason = address_failure(cfg.ollama_host, exc)
             applog.event(
                 log,
                 logging.WARNING,
@@ -302,6 +315,9 @@ def build_speaker(
 
     player = WindowsPlayer(
         audio_dir=Path(cfg.audio_dir),
+        # The default folder, whatever this daemon's own: one that notes volumes apart from the
+        # others would save what another has lowered as the volume to go back to.
+        duck_dir=Path(Config.audio_dir),
         duck_apps=tuple(cfg.duck_apps),
         duck_ratio=cfg.duck_ratio,
     )
@@ -311,7 +327,7 @@ def build_speaker(
     # nor a handed-out one can be a voice synthesis would reject.
     book = (
         VoiceBook(
-            cache_dir() / "voices.json",
+            voices_path(),
             voice.voice.names[0],
             available=voice.has,
             reserved=cfg.reserved_voices,
@@ -339,7 +355,8 @@ def serve(
     sock_path.parent.mkdir(parents=True, exist_ok=True)
     # One daemon per socket. Without this, a second daemon would unlink the socket and
     # take it over, leaving the first one running where nobody can reach it.
-    lock = open(sock_path.with_suffix(".lock"), "w")  # noqa: SIM115 - held for the lifetime
+    # "a+", since "w" would empty the running daemon's before finding it locked.
+    lock = open(daemon_lock(sock_path), "a+")  # noqa: SIM115 - held for the lifetime
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -352,6 +369,10 @@ def serve(
         )
         lock.close()
         return False
+    # Who holds it, for a client that waits for this process to be gone.
+    lock.truncate(0)
+    lock.write(process_id(os.getpid()))
+    lock.flush()
     try:
         _serve_locked(cfg, sock_path, speaker, warm, idle_exit, poll)
     finally:
@@ -369,9 +390,12 @@ def _serve_locked(
 ) -> None:
     with contextlib.suppress(FileNotFoundError):
         sock_path.unlink()
-    player = None
+    player = audio = None
     state: dict = {}
     if speaker is None:
+        audio = claim_audio_dir(Path(cfg.audio_dir))
+        if audio is not None:
+            remove_slots(Path(cfg.audio_dir))  # left by a daemon that was killed
         speaker, player, warm = build_speaker(cfg, state)
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(sock_path))
@@ -390,14 +414,16 @@ def _serve_locked(
     last_activity = time.monotonic()
 
     def status() -> dict:
-        return {"last_reply": state.get("last_reply")}
+        # The model and address this daemon uses, whatever the file says since.
+        used = plain_address(cfg.ollama_host) if cfg.model else None
+        return {"last_reply": state.get("last_reply"), "model": cfg.model, "ollama_host": used}
 
     latest_prompt: dict[str, str] = {}
     try:
         # `keryx off` saves the setting, then sends quit. Saved before this check (even while
         # the voice loaded, with no socket to quit): exit here. Saved after it: the quit finds
         # this socket listening.
-        if not Config.load().enabled:
+        if not Config.load(env=False).enabled:
             applog.event(log, logging.INFO, "daemon.off", "turned off while starting, exiting")
             return
         while True:
@@ -461,14 +487,47 @@ def _serve_locked(
         speaker.close()
         if player is not None:
             player.close()
+        if audio is not None:
             remove_slots(Path(cfg.audio_dir))
+            audio.close()
+
+
+def claim_audio_dir(audio_dir: Path) -> socket.socket | None:
+    """Hold `audio_dir` for this daemon's life; None while another daemon has it.
+
+    The daemon's lock is one per cache folder, so a daemon with another XDG_CACHE_HOME can be
+    playing the same slots. An abstract socket name (Linux, unix(7)) goes with its process,
+    however that ends, and leaves no file behind."""
+    # Windows drives ignore case, so one folder may be spelled two ways.
+    folder = os.fsencode(str(audio_dir.resolve()).casefold())
+    held = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        held.bind(b"\0keryx-audio-" + hashlib.sha256(folder).hexdigest().encode())
+    except OSError:
+        held.close()
+        return None
+    return held
 
 
 def remove_slots(audio_dir: Path) -> None:
-    """Delete keryx's own slot files; anything else in `audio_dir` is left alone."""
-    for name in slot_names():
-        with contextlib.suppress(OSError):
-            (audio_dir / name).unlink()
+    """Delete keryx's own slot files, for the daemon that has claimed `audio_dir`.
+
+    Only regular files with a slot's name, and only when no part of `audio_dir` is a link: the
+    opened folder's own path must be the one asked for. Everything is then done through that
+    folder, so one swapped for a link meanwhile changes nothing."""
+    try:
+        folder = os.open(audio_dir, os.O_PATH | os.O_DIRECTORY)
+    except OSError:
+        return  # not there: nothing was left
+    try:
+        if os.readlink(f"/proc/self/fd/{folder}") != str(audio_dir):
+            return
+        for name in slot_names():
+            with contextlib.suppress(OSError):
+                if stat.S_ISREG(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode):
+                    os.unlink(name, dir_fd=folder)
+    finally:
+        os.close(folder)
 
 
 def request_summary(request: object) -> str:

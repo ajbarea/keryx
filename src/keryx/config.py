@@ -1,14 +1,18 @@
-"""User settings in `$XDG_CONFIG_HOME/keryx/config.json`, with env overrides."""
+"""User settings in `$XDG_CONFIG_HOME/keryx/config.json`; a session may override its own few."""
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import itertools
 import json
 import logging
 import math
 import os
 import re
 import shutil
+import stat
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
@@ -30,28 +34,51 @@ _UNITS = {
 _DURATION_PART = re.compile(r"(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h)")
 
 
+def _xdg(name: str, usual: str) -> Path:
+    """A base folder; a relative path is ignored, as the XDG specification says to. It would name
+    one folder for a hook in a project and another for the daemon."""
+    value = os.environ.get(name, "")
+    return Path(value) if os.path.isabs(value) else Path.home() / usual
+
+
 def config_dir() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "keryx"
+    return _xdg("XDG_CONFIG_HOME", ".config") / "keryx"
+
+
+def own_mark() -> str:
+    """Empty with the usual config folder, else a mark for the names of what a daemon has to itself.
+
+    One daemon speaks for every session that shares its settings, so sessions with another config
+    folder get another daemon: one's file must not decide where the other's replies go."""
+    here, usual = (os.path.realpath(p) for p in (config_dir(), Path.home() / ".config" / "keryx"))
+    return "" if here == usual else "-" + hashlib.sha256(os.fsencode(here)).hexdigest()[:12]
 
 
 def cache_dir() -> Path:
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "keryx"
+    return _xdg("XDG_CACHE_HOME", ".cache") / "keryx"
 
 
 def log_dir() -> Path:
     """Where the daemon's logs live: XDG state data, not cache, so clearing a cache keeps them."""
-    return (
-        Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "keryx" / "log"
-    )
+    return _xdg("XDG_STATE_HOME", ".local/state") / "keryx" / "log"
+
+
+# The daemon log's bounds, for the daemon and for a hook that has to say why it is silent.
+LOG_BYTES = 1_000_000  # per file
+OLD_LOGS = 5  # files kept beside the current one
 
 
 def move_old_logs(names: tuple[str, ...]) -> None:
     """Bring logs over from the cache folder earlier versions used. A file already in the new
     folder is never replaced; the old one then stays where it is."""
-    log_dir().mkdir(parents=True, exist_ok=True)
+    try:
+        log_dir().mkdir(parents=True, exist_ok=True)
+    except OSError as exc:  # speech without a log beats silence; `keryx status` says so
+        log.warning("cannot make the log folder: %s", exc)
+        return
     for name in names:
         old, new = cache_dir() / name, log_dir() / name
-        if old.is_file() and not new.exists():
+        if old.is_file() and not os.path.exists(new):  # Path.exists raises in a closed folder
             try:
                 shutil.move(old, new)  # a rename, or a copy when the folders are on two drives
             except OSError as exc:
@@ -59,7 +86,7 @@ def move_old_logs(names: tuple[str, ...]) -> None:
 
 
 def socket_path() -> Path:
-    return cache_dir() / "keryx.sock"
+    return cache_dir() / f"keryx{own_mark()}.sock"
 
 
 @dataclass
@@ -98,21 +125,22 @@ class Config:
     # Spoken WAVs are written here because Windows can only play from its own drives.
     audio_dir: str = "/mnt/c/Windows/Temp/keryx"
 
+    # Not a setting: what is wrong with the file this was loaded from, which turns speech off.
+    problem = ""
+
     @classmethod
     def load(cls, env: bool = True) -> Config:
-        """Settings from the file, then `KERYX_*` env overrides unless `env` is False."""
-        raw = read_raw()
+        """Settings from the file, then, unless `env` is False, the ones this session's
+        environment may set for itself (`PER_SESSION`). `KERYX_ENABLED` can only turn speech off.
+
+        A file that is there but cannot be read, or that gives a setting a value of the wrong
+        type, turns speech off, and `problem` says why. Only a missing file means the defaults."""
+        raw, problem = _stored()
         # speak_only fails closed: a plain string is a list of one, and any other value
         # that is not a list of strings names nobody rather than letting every session speak.
-        if "speak_only" in raw:
-            only = raw["speak_only"]
-            if isinstance(only, str):
-                raw["speak_only"] = [only]
-            elif not (isinstance(only, list) and all(isinstance(v, str) for v in only)):
-                log.warning(
-                    "config.json speak_only=%r is not a list of strings; nobody speaks", only
-                )
-                raw["speak_only"] = [SPEAK_ONLY_NOBODY]
+        # So does a file that cannot be read.
+        if isinstance(raw.get("speak_only"), str):
+            raw["speak_only"] = [raw["speak_only"]]
         # JSON `0` or `300` (seconds) is as good as "0" or "300".
         if isinstance(raw.get("keep_alive"), int | float) and not isinstance(
             raw["keep_alive"], bool
@@ -123,39 +151,22 @@ class Config:
         if isinstance(volume, float) and not math.isnan(volume):
             raw["volume"] = round(min(max(volume, -1.0), 101.0))  # an infinity clamps below
         defaults = cls()
-        # A value of the wrong type (a string where a list belongs) falls back to the default.
         misfits = [
             f.name
             for f in fields(cls)
             if f.name in raw and not _fits(raw[f.name], getattr(defaults, f.name))
         ]
-        for name in misfits:
-            log.warning(
-                "config.json %s=%r is not a %s; using %r",
-                name,
-                raw[name],
-                type(getattr(defaults, name)).__name__,
-                getattr(defaults, name),
-            )
         cfg = cls(
             **{f.name: raw[f.name] for f in fields(cls) if f.name in raw and f.name not in misfits}
         )
-        for f in fields(cls) if env else ():
-            value = os.environ.get(f"KERYX_{f.name.upper()}")
+        for name in PER_SESSION if env else ():
+            value = os.environ.get(variable(name))
             if value is not None:
-                # By the default's type: a file value such as `1` for a float must not make
-                # `KERYX_SPEED=1.3` an int.
-                kind = type(getattr(defaults, f.name))
-                try:
-                    setattr(cfg, f.name, _coerce(value, kind))
-                except ValueError:
-                    log.warning(
-                        "KERYX_%s=%r is not a %s; using %r",
-                        f.name.upper(),
-                        value,
-                        kind.__name__,
-                        getattr(cfg, f.name),
-                    )
+                wanted = from_text(value, type(getattr(defaults, name)))
+                # `keryx off` is for every session, whatever one's environment says.
+                setattr(cfg, name, cfg.enabled and wanted if name == "enabled" else wanted)
+        if env and (unread := unread_settings()):
+            log.warning(not_read(unread))
         if keep_alive_seconds(cfg.keep_alive) is None:
             log.warning(
                 "keep_alive %r is not seconds or a duration such as 10m; using %s",
@@ -167,6 +178,21 @@ class Config:
             nearest = min(max(cfg.volume, 0), 100)
             log.warning("volume %r is outside 0 to 100; using %s", cfg.volume, nearest)
             cfg.volume = nearest
+        slowest, fastest = SPEEDS
+        if not (slowest <= cfg.speed <= fastest):
+            nearest = min(max(cfg.speed, slowest), fastest)
+            log.warning(
+                "speed %r is outside %s to %s; using %s", cfg.speed, slowest, fastest, nearest
+            )
+            cfg.speed = nearest
+        if misfits:
+            wrong = (f'"{n}" is not {_KINDS[type(getattr(defaults, n))]}' for n in misfits)
+            problem = f"{config_path()}: {', '.join(wrong)}"
+        if problem:
+            cfg.problem, cfg.enabled = problem, False
+            if not raw or "speak_only" in misfits:
+                cfg.speak_only = [SPEAK_ONLY_NOBODY]
+            log.warning("speech is off: %s", problem)
         return cfg
 
     def save(self) -> None:
@@ -177,13 +203,87 @@ def config_path() -> Path:
     return config_dir() / "config.json"
 
 
-def read_raw() -> dict:
-    """The file's JSON object; empty when it is missing, unreadable or not an object."""
+# A setting's type, as a message names it.
+_KINDS = {
+    bool: "true or false",
+    int: "a whole number",
+    float: "a number",
+    str: "text",
+    list: "a list of texts",
+}
+
+# The speeds Kokoro takes; it refuses every sentence at any other.
+SPEEDS = (0.5, 2.0)
+
+# The settings a session's environment may set, for that session alone: its hook reads them. The
+# rest are the daemon's, and it has the environment of whichever session started it. One session
+# must not decide where every session's replies go, what is kept of them or how they sound.
+PER_SESSION = ("enabled", "voice", "speak_only")
+
+
+def variable(name: str) -> str:
+    """The environment variable named for a setting."""
+    return f"KERYX_{name.upper()}"
+
+
+def unread_settings() -> list[str]:
+    """The settings this environment names that only `config.json` sets."""
+    names = (f.name for f in fields(Config) if f.name not in PER_SESSION)
+    return [n for n in names if variable(n) in os.environ]
+
+
+def not_read(names: list[str]) -> str:
+    """What to say of `unread_settings`: names only, since a value may hold a login."""
+    verb = "is" if len(names) == 1 else "are"
+    return (
+        f"{', '.join(map(variable, names))} {verb} not read: one daemon speaks for every session,"
+        " so config.json sets this"
+    )
+
+
+def plain_address(address: str) -> str:
+    """The host and port of a server address, to show or to log: it may hold a login."""
+    found = re.fullmatch(
+        r"(?:https?://)?(?:[^/?#]*@)?([\w.-]+|\[[\da-fA-F:]+\])(:\d{1,5})?/*", address
+    )
+    return found[1] + (found[2] or "") if found else NOT_PLAIN
+
+
+NOT_PLAIN = "an address that is not a plain host"
+
+
+def address_failure(address: str, exc: Exception) -> tuple[str, str]:
+    """The server and why it could not be asked, to show or to log. An address with a login, or one
+    that cannot be read, loses the error's text as well, since that may quote it."""
+    host = plain_address(address)
+    return host, type(exc).__name__ if "@" in address or host == NOT_PLAIN else str(exc)
+
+
+def _stored() -> tuple[dict, str]:
+    """The file's JSON object, and why it cannot be read as one ("" when it can, or when there
+    is no file)."""
+    path = config_path()
     try:
-        raw = json.loads(config_path().read_text())
-    except (OSError, ValueError):  # ValueError: bad JSON or bytes that are not UTF-8
-        return {}
-    return raw if isinstance(raw, dict) else {}
+        if not stat.S_ISREG(path.stat().st_mode):  # opening a pipe would wait for a writer
+            return {}, f"{path} is not a regular file"
+        raw = json.loads(path.read_text())
+    except FileNotFoundError:
+        # A link to a file that is gone is not "no settings": it names some.
+        return {}, f"{path} is a link to a file that is not there" if path.is_symlink() else ""
+    except OSError as exc:
+        return {}, f"{path} cannot be read: {exc.strerror}"
+    except UnicodeDecodeError:
+        return {}, f"{path} is not UTF-8 text"
+    except RecursionError:
+        return {}, f"{path} is nested too deep"
+    except ValueError as exc:
+        return {}, f"{path} is not valid JSON: {exc}"
+    return (raw, "") if isinstance(raw, dict) else ({}, f"{path} is not a JSON object")
+
+
+def read_raw() -> dict:
+    """The file's JSON object; empty when it is missing or cannot be read as one."""
+    return _stored()[0]
 
 
 def write_raw(raw: dict) -> None:
@@ -218,7 +318,9 @@ def volume_reader() -> Callable[[], int]:
         except OSError:
             key = None
         if key != key_seen:
-            key_seen, volume = key, Config.load().volume
+            key_seen, cfg = key, Config.load(env=False)
+            if not cfg.problem:  # else speech ends; the rest of a line must not turn loud
+                volume = cfg.volume
         return volume
 
     return read
@@ -227,22 +329,28 @@ def volume_reader() -> Callable[[], int]:
 def set_stored(**changes: object) -> None:
     """Write `changes` into the file, leaving its other keys, and the defaults, as they are.
 
-    A file that cannot be read as an object is kept as `config.json.bad` first.
+    A file that cannot be read as an object is kept as `config.json.bad` first, or as
+    `config.json.bad.1` and so on when there is one already. It may have turned speech off or
+    named who speaks, so the new one keeps speech off unless told otherwise.
     """
     path = config_path()
-    raw: dict = {}
-    try:
-        text = path.read_text()
-        loaded = json.loads(text) if text.strip() else {}
-        if isinstance(loaded, dict):
-            raw = loaded
-        else:
-            raise ValueError("not an object")
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError):
+    raw, problem = _stored()
+    if problem:
+        raw, kept = {"enabled": False}, "nothing in it to keep"
         with contextlib.suppress(OSError):
-            path.replace(path.with_name(path.name + ".bad"))
+            if path.stat().st_size:
+                names = itertools.chain([".bad"], (f".bad.{n}" for n in itertools.count(1)))
+                free = (path.with_name(path.name + end) for end in names)
+                aside = next(p for p in free if not os.path.lexists(p))
+                path.replace(aside)
+                kept = f"the old one is {aside.name}"
+        log.warning(
+            "%s; wrote a new one with speech %s and every other setting, speak_only too, back"
+            " at its default (%s)",
+            problem,
+            "on" if changes.get("enabled") else "off",
+            kept,
+        )
     write_raw({**raw, **changes})
 
 
@@ -265,7 +373,9 @@ def _fits(value: object, default: object) -> bool:
     if isinstance(default, bool):
         return isinstance(value, bool)
     if isinstance(default, float):
-        return isinstance(value, int | float) and not isinstance(value, bool)
+        # Not NaN, an infinity or a whole number too large for a float.
+        number = isinstance(value, int | float) and not isinstance(value, bool)
+        return number and abs(value) <= sys.float_info.max
     if isinstance(default, list):
         return isinstance(value, list) and all(isinstance(v, str) for v in value)
     if isinstance(default, int):
@@ -273,11 +383,14 @@ def _fits(value: object, default: object) -> bool:
     return isinstance(value, type(default))
 
 
-def _coerce(value: str, kind: type) -> object:
+def from_text(value: str, kind: type) -> object:
+    """An environment value as a setting's type; ValueError when it is not one."""
     if kind is bool:
         return value.strip().lower() in {"1", "true", "yes", "on"}
     if kind is list:
         return [part.strip() for part in value.split(",") if part.strip()]
+    if kind is float and not math.isfinite(float(value)):
+        raise ValueError(value)  # the file refuses it too
     return kind(value)
 
 

@@ -5,7 +5,7 @@ import urllib.error
 
 import pytest
 
-from keryx import doctor
+from keryx import doctor, version
 from keryx.config import Config
 
 TAGS = json.dumps({"models": [{"name": "gemma3:4b"}]}).encode()
@@ -122,17 +122,6 @@ def test_audio_dir_off_a_windows_drive():
 
 
 def test_audio_dir_names_source_and_persistent_fix(tmp_path, monkeypatch):
-    monkeypatch.setenv("KERYX_AUDIO_DIR", "/tmp/bad")
-    found = doctor.checks(
-        Config(audio_dir="/tmp/bad"), which=which_all, fetch=fetch_ok, server_env=env_none
-    )
-    assert "KERYX_AUDIO_DIR in the environment" in by_name(found)["audio-dir"].detail
-    assert (
-        "remove KERYX_AUDIO_DIR where it is set: a shell profile"
-        in by_name(found)["audio-dir"].fixes[0]
-    )
-
-    monkeypatch.delenv("KERYX_AUDIO_DIR")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     (tmp_path / "keryx").mkdir(parents=True)
     (tmp_path / "keryx" / "config.json").write_text('{"audio_dir": "/tmp/custom"}')
@@ -439,15 +428,120 @@ def test_environment_file_paths_may_hold_spaces(tmp_path):
     }
 
 
-def test_an_empty_audio_dir_in_the_environment_is_named_as_the_source(monkeypatch):
-    monkeypatch.setenv("KERYX_AUDIO_DIR", "")
+def test_a_broken_config_file_is_missing_with_its_reason():
+    from keryx.config import config_path
+
+    config_path().parent.mkdir(parents=True)
+    config_path().write_text('{"voice": 5}')
+    cfg = Config.load()
+    found = doctor.checks(cfg, which=which_all, fetch=fetch_ok, server_env=env_none)
+    assert lines(found)["config"] == "missing"
+    assert '"voice" is not text' in by_name(found)["config"].detail
+    assert "speech is off" in by_name(found)["config"].detail
+    assert str(config_path()) in by_name(found)["config"].fixes[0]
+
+
+@pytest.mark.parametrize("address", ["http://tester:hunter2@box.lan:9", "http://127.0.0.1:hunter2"])
+@pytest.mark.parametrize("answer", ["up", "refused", "cannot be read"])
+def test_no_line_holds_the_login_of_an_address(address, answer):
+    def fetch(url):
+        if answer == "refused":
+            raise urllib.error.URLError(f"no route to {address}")
+        if answer == "cannot be read":
+            raise http.client.InvalidURL(f"nonnumeric port: {address}")
+        return fetch_ok(url)
+
     found = doctor.checks(
-        Config(audio_dir=""), which=which_all, fetch=fetch_ok, server_env=env_none
+        Config(ollama_host=address), which=which_all, fetch=fetch, server_env=env_none
     )
-    assert "KERYX_AUDIO_DIR in the environment" in by_name(found)["audio-dir"].detail
-    fixes = by_name(found)["audio-dir"].fixes
-    # A daemon spawned from a session that still carries the variable inherits it, and tmux's
-    # global environment hands it to every new window.
-    assert "env block of Claude Code's settings.json" in fixes[0]
-    assert "tmux set-environment -gu KERYX_AUDIO_DIR" in fixes[1]
-    assert "from a new shell, start again every Claude Code session" in fixes[2]
+    assert "hunter2" not in doctor.render(found)
+    assert "ollama" in by_name(found)
+
+
+def test_an_older_daemon_is_told_since_it_reads_the_variables():
+    def told(daemon):
+        found = doctor.checks(
+            Config(), daemon=daemon, which=which_all, fetch=fetch_ok, server_env=env_none
+        )
+        return by_name(found).get("daemon-version")
+
+    old = told({"ok": True, "version": "0.0.1"})
+    assert old and "0.0.1" in old.detail and "KERYX_ variables" in old.detail
+    assert told({"ok": True, "version": version()}) is None
+    assert told(None) is None
+
+
+def test_variables_that_are_not_read_are_named(monkeypatch):
+    def line():
+        found = doctor.checks(Config.load(), which=which_all, fetch=fetch_ok, server_env=env_none)
+        return by_name(found).get("environment")
+
+    for own in ("KERYX_VOICE", "KERYX_SPEAK_ONLY", "KERYX_ENABLED", "KERYX_LOG_LEVEL"):
+        monkeypatch.setenv(own, "x")
+    assert line() is None
+    monkeypatch.setenv("KERYX_OLLAMA_HOST", "http://tester:hunter2@127.0.0.1:9")
+    monkeypatch.setenv("KERYX_SPEED", "")
+    named = line()
+    assert named and named.status == "optional"
+    assert "KERYX_SPEED, KERYX_OLLAMA_HOST are not read" in named.detail
+    assert '"speed", "ollama_host" in ' in named.fixes[0] and "config.json" in named.fixes[0]
+    assert "hunter2" not in str(named)
+
+
+CLOUD = ["gemma4:cloud", "gpt-oss:120b-cloud", "me/x:Cloud", "x:7b-CLOUD", " x:cloud "]
+HERE = ["gemma3:4b", "cloud", "x-cloud", "gemma4:cloudy", "host-cloud/x", "h:1/x-cloud", ""]
+
+
+@pytest.mark.parametrize("fetch", [fetch_ok, fetch_down], ids=["up", "down"])
+@pytest.mark.parametrize("model", [*CLOUD, *HERE])
+def test_a_model_on_ollamas_servers_is_told(model, fetch):
+    found = doctor.checks(Config(model=model), which=which_all, fetch=fetch, server_env=env_none)
+    line = by_name(found).get("cloud-model")
+    assert (line is not None) is (model in CLOUD)
+    if line:
+        assert line.status == "optional"
+        assert model in line.detail and "sent to Ollama's servers" in line.detail
+
+
+def test_a_cloud_model_under_another_name_is_told():
+    """`ollama cp` gives one a name of the user's choice; /api/tags still says where it runs."""
+    tags = {"models": [{"name": "mine:latest", "remote_host": "https://ollama.com:443"}]}
+
+    def fetch(url):
+        return json.dumps(tags).encode() if url.endswith("/api/tags") else b"{}"
+
+    found = doctor.checks(Config(model="mine"), which=which_all, fetch=fetch, server_env=env_none)
+    assert "sent to ollama.com:443" in by_name(found)["cloud-model"].detail
+    found = doctor.checks(Config(model="other"), which=which_all, fetch=fetch, server_env=env_none)
+    assert "cloud-model" not in by_name(found)
+
+
+def test_a_daemon_on_another_server_than_the_settings_name_is_told():
+    cfg = Config(ollama_host="http://127.0.0.1:1")
+
+    def names(daemon):
+        found = doctor.checks(
+            cfg, daemon=daemon, which=which_all, fetch=fetch_ok, server_env=env_none
+        )
+        return by_name(found).get("daemon")
+
+    other = names({"ok": True, "ollama_host": "127.0.0.1:2"})
+    assert other and "127.0.0.1:2" in other.detail and "keryx off" in other.fixes[0]
+    assert names({"ok": True, "ollama_host": "127.0.0.1:1"}) is None
+    assert names({"ok": True}) is None  # a daemon from before it was reported
+    assert names(None) is None
+
+
+def test_a_daemon_on_another_model_than_the_settings_name_is_told():
+    def names(daemon, **settings):
+        found = doctor.checks(
+            Config(**settings), daemon=daemon, which=which_all, fetch=fetch_ok, server_env=env_none
+        )
+        return by_name(found)
+
+    found = names({"ok": True, "model": "gemma4:cloud"})
+    assert "gemma4:cloud" in found["daemon"].detail and "keryx off" in found["daemon"].fixes[0]
+    assert "gemma4:cloud" in found["cloud-model"].detail  # still where replies go
+    assert "daemon" not in names({"ok": True, "model": Config().model})
+    assert "no model" in names({"ok": True, "model": "", "ollama_host": None})["daemon"].detail
+    assert "daemon" not in names({"ok": True, "model": "", "ollama_host": None}, model="")

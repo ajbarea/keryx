@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from keryx.config import cache_dir, log_dir, move_old_logs, socket_path
+from keryx.config import cache_dir, log_dir, move_old_logs, own_mark, socket_path
 
 
 def read_all(conn: socket.socket) -> bytes:
@@ -47,14 +47,19 @@ def spawn() -> subprocess.Popen:
     # Only the newest: the rotation below would replace a moved `.1` at once, so the old one
     # stays in the cache folder.
     move_old_logs(("daemon.stderr",))
-    err = log_dir() / "daemon.stderr"
-    with contextlib.suppress(FileNotFoundError):
-        os.replace(err, err.with_name("daemon.stderr.1"))
-    fd = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    err = log_dir() / f"daemon{own_mark()}.stderr"
+    with contextlib.suppress(OSError):
+        os.replace(err, err.with_name(f"{err.name}.1"))
     try:
-        os.fchmod(fd, 0o600)  # open's mode applies only to a file it creates
+        fd = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    except OSError:  # no log is no reason for silence; `keryx status` names it
+        fd = os.open(os.devnull, os.O_WRONLY)
+    try:
+        with contextlib.suppress(OSError):  # /dev/null is not ours to change
+            os.fchmod(fd, 0o600)  # open's mode applies only to a file it creates
         return subprocess.Popen(
-            [sys.executable, "-m", "keryx", "daemon"],
+            # -I: a session's PYTHONPATH is for its own project, not for code to run here.
+            [sys.executable, "-I", "-m", "keryx", "daemon"],
             stdin=subprocess.DEVNULL,
             stdout=fd,
             stderr=fd,
@@ -73,6 +78,10 @@ def spawn() -> subprocess.Popen:
 # be a retiring daemon that has not released it yet.
 LOCK_BUSY_EXIT = 75
 RETIRE_WAIT_SECONDS = 10.0
+
+# What `keryx off` takes at most, for the daemon and then the model server. Well over what a daemon
+# takes to end: 5 s for a client that stalls, then up to 17 s to close.
+OFF_WAIT_SECONDS = 30.0
 
 # A first run downloads ~350 MB of model files before the socket binds; hooks are async,
 # so waiting costs the session nothing.
@@ -108,8 +117,75 @@ def send_or_spawn(request: dict, wait: float = SPAWN_WAIT_SECONDS) -> dict:
                 time.sleep(0.2)
 
 
+def quit_daemon(limit: float) -> bool:
+    """Ask the daemon to quit; whether it has ended, waiting up to `limit` seconds.
+
+    Its reply proves nothing. One waiting on another client answers late and plays on meanwhile,
+    and one still loading its voice has no socket yet, so the request is sent until one takes it.
+    """
+    deadline = time.monotonic() + limit
+    older = retire_shared()
+    asked = False
+    while True:
+        if not asked:
+            with contextlib.suppress(OSError, ValueError):
+                left = deadline - time.monotonic()
+                send({"op": "quit"}, timeout=min(5.0, max(0.1, left)))
+                asked = True
+        if ended() and (older is None or ended(older)):
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.1)
+
+
+def ended(sock_path: Path | None = None) -> bool:
+    """Whether no daemon runs. One holds its lock until its speech has stopped; the process it
+    names there is gone, and its memory free, a moment later."""
+    from keryx.procs import is_alive
+
+    try:
+        with open(daemon_lock(sock_path)) as fh:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return not is_alive(fh.read())
+    except FileNotFoundError:
+        return True
+    except OSError:  # held, or not ours to read
+        return False
+
+
+def daemon_pid() -> str:
+    """The process that last held the daemon's lock; "" when unknown."""
+    try:
+        return daemon_lock().read_text().partition(":")[0]
+    except OSError:
+        return ""
+
+
+def daemon_lock(sock_path: Path | None = None) -> Path:
+    return (sock_path or socket_path()).with_suffix(".lock")
+
+
+# The first keryx with a daemon for each config folder.
+FOLDERS_SINCE = "0.14.0"
+
+
+def retire_shared() -> Path | None:
+    """Tell a daemon from before `FOLDERS_SINCE` to quit, and return its socket. It was the one
+    daemon for every config folder, and a session with a folder of its own no longer finds it at
+    its own socket. A later one there is the usual folder's own, whatever its version."""
+    shared = cache_dir() / "keryx.sock"
+    if shared != socket_path():
+        with contextlib.suppress(OSError, ValueError):
+            if predates(send({"op": "ping"}, shared), FOLDERS_SINCE):
+                send({"op": "quit"}, shared)
+                return shared
+    return None
+
+
 def current(request: dict) -> dict:
     """Send a `warm` or `ping`, replacing a daemon from an older keryx first."""
+    retire_shared()
     reply = send_or_spawn(request)
     if predates(reply, request["version"]):
         return replace_daemon(request, reply)

@@ -16,7 +16,9 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 127
 fi
 root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-base="${XDG_CACHE_HOME:-$HOME/.cache}/keryx"
+base="${XDG_CACHE_HOME:-}"
+[[ "$base" == /* ]] || base="$HOME/.cache" # a relative path is ignored, as keryx.config does
+base="$base/keryx"
 version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
   "$root/.claude-plugin/plugin.json" 2>/dev/null | head -n 1)"
 where="$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
@@ -39,4 +41,6 @@ done
 extra=()
 # With an NVIDIA GPU, pull the CUDA runtime wheels so Kokoro runs on it.
 if command -v nvidia-smi >/dev/null 2>&1; then extra=(--extra cuda); fi
-exec uv run --quiet --frozen --no-dev "${extra[@]}" --project "$root" python -m keryx "$@"
+# -I and --no-env-file: a session's folder and variables are for its own project, not for this.
+exec uv run --quiet --frozen --no-dev --no-env-file "${extra[@]}" --project "$root" \
+  python -I -m keryx "$@"

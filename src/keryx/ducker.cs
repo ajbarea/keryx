@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IKeryxDeviceEnumerator {
@@ -144,8 +145,25 @@ public static class KeryxDucker {
         foreach (var s in sessions) Marshal.ReleaseComObject(s.Volume);
     }
 
-    // Lowers each matching session to ratio x its volume. State lines: id TAB original TAB ducked.
+    // One process at a time: daemons share the state file, and one that read a volume another was
+    // lowering would save that as the original.
+    static int Alone(Func<int> change) {
+        using (var mutex = new Mutex(false, "KeryxDucker")) {
+            try { mutex.WaitOne(); } catch (AbandonedMutexException) { }  // its holder died: ours now
+            try { return change(); } finally { mutex.ReleaseMutex(); }
+        }
+    }
+
     public static int Duck(string statePath, string appList, float ratio) {
+        return Alone(() => Lower(statePath, appList, ratio));
+    }
+
+    public static int Unduck(string statePath) {
+        return Alone(() => Restore(statePath));
+    }
+
+    // Lowers each matching session to ratio x its volume. State lines: id TAB original TAB ducked.
+    static int Lower(string statePath, string appList, float ratio) {
         if (File.Exists(statePath)) return 0;  // already ducked
         var targets = Sessions(appList.Split(','));
         if (targets == null || targets.Count == 0) return 0;
@@ -165,7 +183,7 @@ public static class KeryxDucker {
 
     // Puts back what the state file records, unless the user changed a volume meanwhile.
     // Keeps the file when the devices cannot be listed, so a later call can still restore.
-    public static int Unduck(string statePath) {
+    static int Restore(string statePath) {
         if (!File.Exists(statePath)) return 0;
         var saved = new Dictionary<string, float[]>();
         foreach (var line in File.ReadAllLines(statePath)) {

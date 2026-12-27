@@ -11,7 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 REPLAY = '"${CLAUDE_PLUGIN_ROOT}/bin/keryx-replay"'
 
 
-def test_every_hook_runs_the_bundled_wrapper_async_except_the_replay():
+NOTICE = '"${CLAUDE_PLUGIN_ROOT}/bin/keryx-notice"'
+
+
+def test_every_hook_runs_the_bundled_wrapper_async_except_the_replay_and_the_notice():
     hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
     assert set(hooks) == {"SessionStart", "Stop", "Notification", "UserPromptSubmit"}
     commands = []
@@ -19,17 +22,19 @@ def test_every_hook_runs_the_bundled_wrapper_async_except_the_replay():
         for group in groups:
             for hook in group["hooks"]:
                 commands.append(hook["command"])
-                if hook["command"] == REPLAY:
-                    assert "async" not in hook  # it must block a prompt it answers
+                if hook["command"] in (REPLAY, NOTICE):
+                    # A replay must block the prompt it answers; an async notice is not shown.
+                    assert "async" not in hook
                     assert hook["timeout"] <= 10
                 else:
                     assert hook["command"] == '"${CLAUDE_PLUGIN_ROOT}/bin/keryx" hook'
                     assert hook["async"] is True
-    assert commands.count(REPLAY) == 1
+    assert commands.count(REPLAY) == commands.count(NOTICE) == 1
 
 
-def test_the_replay_screen_is_executable():
-    assert os.access(ROOT / "bin" / "keryx-replay", os.X_OK)
+@pytest.mark.parametrize("script", ["keryx-replay", "keryx-notice"])
+def test_the_scripts_claude_code_waits_for_are_executable(script):
+    assert os.access(ROOT / "bin" / script, os.X_OK)
 
 
 def test_notification_matcher_matches_what_the_hook_speaks():

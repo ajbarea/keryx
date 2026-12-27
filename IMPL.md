@@ -1,13 +1,20 @@
 # IMPL
 
-## Branch fix/small-1226: no reply text in the log (#143), and an honest `keryx voice` (#144)
+## Branch fix/safe-start: speech and replies stay where the settings say
 
-- **Slice**: log lines give a line's length, also when it fails, and Kokoro's error by type and place only.
-  `keryx voice` says who speaks in the pick, in every case (`_voice_set`; the table is `CASES` in `tests/test_set_voice.py`).
-- **Done**: the findings of both reviews (message, docs, error cause, PR body; the log tests read the fields too).
-- **Verify**: `uv run pytest tests/test_set_voice.py tests/test_voice.py tests/test_speaker.py tests/test_daemon.py tests/test_cli.py`
-- **Next**: a short check of the last wording changes, then merge. Open question (#153), not in this PR: a specialty pick made outside
-  Claude Code is heard only in files, since `pool()` never lets one lead.
+- **Slice**: only `config.json` sets what the daemon does (`config.PER_SESSION` names the three settings a
+  session's environment has, and `KERYX_ENABLED` can only turn speech off); requests to Ollama use no proxy and
+  follow no redirect; `keryx status` tells of a cloud model; a broken `config.json` means speech off; clips left by
+  a killed daemon go at the next start; `keryx off` takes 30 s at most, else exits 1; a closed log folder no
+  longer silences keryx; docs corrected. A config folder other than `~/.config/keryx` has a daemon of its own
+  (`config.own_mark` in the names of its socket, lock, voices, stderr and audio folder). `bin/keryx-notice` is a
+  hook Claude Code waits for, since it does not show an async hook's message. Hooks and commands no longer import
+  Python files from the folder they start in (`test_start_folder`).
+- **Done**: code, docs and tests (`test_local_model`, `test_off`, `test_leftover_audio`, `test_closed_log_folder`,
+  `test_config`, `test_cli`, `test_doctor`). A few start a daemon of their own, without sound, voice model or network.
+- **Next**: review, merge, then release 0.14.0; its notes are drafted in PR #154.
+- **Verify**: `make lint`, `make test`.
+- Open from #153: a specialty pick made outside Claude Code is heard only in files, since `pool()` never lets one lead.
 
 ## Branch feat/shared-logger-654: the daemon logs through techne's shared logger (ajbarea/techne#654)
 

@@ -13,7 +13,9 @@ from keryx.daemon import VERSION, handle, one_at_a_time, request_summary, serve
 @pytest.fixture(autouse=True)
 def _own_config(tmp_path, monkeypatch):
     """The daemon reads Config.load(); keep the machine's config.json and env out of it."""
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg-isolated"))
+    # The usual config folder of this test's home, so the daemon has its plain names.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
     monkeypatch.delenv("KERYX_ENABLED", raising=False)
 
 
@@ -533,6 +535,31 @@ def test_phonemizer_warnings_stay_out_of_the_log(tmp_path, monkeypatch, clean_lo
     assert "mismatch" not in text and "real failure" in text
 
 
+def test_what_is_said_stays_out_of_the_log_whatever_a_session_asks_kokoro_to_log(
+    tmp_path, monkeypatch, capsys, clean_logging
+):
+    import importlib
+    import logging
+
+    from keryx import daemon
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("KERYX_LOG_LEVEL", "debug")
+    daemon.configure_logging(to_terminal=False)
+    # A session at work on another program may have LOG_LEVEL set, which Kokoro's package reads
+    # when it is imported; its debug lines hold each sentence as phonemes.
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    module = importlib.import_module("kokoro_onnx.log")
+    monkeypatch.setattr(module.log, "level", module.log.level)
+    module._create_logger()
+    assert module.log.isEnabledFor(logging.DEBUG)
+    module.log.debug("Phonemes: made-up words")
+    module.log.warning("no accelerated onnxruntime")
+    text = (tmp_path / "keryx" / "log" / "daemon.log").read_text()
+    assert "made-up" not in text + capsys.readouterr().err
+    assert "no accelerated" in text
+
+
 def test_a_spawned_daemon_keeps_what_it_writes_to_stderr_in_a_private_file(tmp_path, monkeypatch):
     import stat
     import subprocess
@@ -787,6 +814,7 @@ class _Built:
         self.generated = []
         self.warmed = []
         self.during_warm = None
+        self.player_args = {}
         owner = self
 
         class Client:
@@ -809,7 +837,7 @@ class _Built:
         for name, fake in {
             "OllamaClient": Client,
             "Speaker": Sp,
-            "WindowsPlayer": lambda **kw: None,
+            "WindowsPlayer": self.player_args.update,
             "KokoroVoice": lambda *a: type(
                 "V", (), {"voice": type("N", (), {"names": ["x"]}), "has": lambda self, n: True}
             )(),
@@ -822,6 +850,18 @@ class _Built:
         _speaker, _player, warm = daemon.build_speaker(cfg, self.state)
         assert warm is not None
         self.warm = warm
+
+
+def test_daemons_with_an_audio_folder_each_note_ducked_volumes_in_one_file(monkeypatch, tmp_path):
+    from keryx import player
+
+    monkeypatch.setattr(player, "windows_path", str)
+    monkeypatch.setattr(Config, "audio_dir", str(tmp_path / "usual"))
+    for own in ("a", "b"):
+        cfg = Config(audio_dir=str(tmp_path / own), distinct_voices=False)
+        made = player.WindowsPlayer(**_Built(monkeypatch, cfg).player_args)
+        assert f"$state = '{tmp_path / 'usual' / player.DUCK_STATE}'" in made._cmd[-1]
+    assert (tmp_path / "usual").is_dir()  # nothing else makes it when no daemon plays from it
 
 
 def test_the_speaker_voice_book_keeps_the_configured_reserved_voices(monkeypatch):
@@ -959,18 +999,18 @@ def test_handle_render_unknown_voice():
     ("address", "host"),
     [
         ("http://tester:hunter2@localhost", "localhost"),
-        ("tester/hunter2@localhost", "localhost"),
+        ("tester/hunter2@localhost", "an address that is not a plain host"),
         ("http://tester:hunter2@localhost:x", "an address that is not a plain host"),
         ("http://tester:hunter2", "an address that is not a plain host"),
     ],
 )
 def test_a_failed_warm_names_the_server_and_no_login(address, host):
-    from keryx.daemon import warm_failure
+    from keryx.config import address_failure
     from keryx.summarize import OllamaClient
 
     with pytest.raises((OSError, http.client.HTTPException, ValueError)) as failed:
         OllamaClient("m", address).warm()
-    said = warm_failure(address, failed.value)
+    said = address_failure(address, failed.value)
     assert said == (host, type(failed.value).__name__)
 
 
@@ -984,9 +1024,9 @@ def test_a_failed_warm_names_the_server_and_no_login(address, host):
     ],
 )
 def test_a_failed_warm_says_why_when_the_address_is_plain(address, said):
-    from keryx.daemon import warm_failure
+    from keryx.config import address_failure
 
-    assert warm_failure(address, OSError("refused")) == said
+    assert address_failure(address, OSError("refused")) == said
 
 
 def test_an_address_nobody_can_read_counts_as_no_loaded_model():
@@ -1013,14 +1053,26 @@ def test_the_daemon_never_takes_a_sessions_voice_as_its_default(tmp_path, monkey
     monkeypatch.setenv("KERYX_VOICE", "bf_emma")
     monkeypatch.setenv("TRACEPARENT", f"00-{'a' * 32}-{'b' * 16}-01")
     monkeypatch.setenv("TRACESTATE", "vendor=1")
-    monkeypatch.setenv("KERYX_SPEED", "1.3")
     seen = {}
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(kw))
     client.spawn()
     assert "KERYX_VOICE" not in seen["env"]
     # Or every later session's lines would carry this one's trace id.
     assert not {"TRACEPARENT", "TRACESTATE"} & seen["env"].keys()
-    assert seen["env"]["KERYX_SPEED"] == "1.3"
+
+
+def test_the_daemon_runs_no_code_from_a_sessions_python_path(tmp_path, monkeypatch):
+    import subprocess
+
+    (tmp_path / "json.py").write_text("raise SystemExit(9)")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    seen = {}
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(kw, cmd=cmd))
+        client.spawn()
+    assert seen["cmd"][-1] == "daemon"
+    done = subprocess.run([*seen["cmd"][:-1], "no such command"], env=seen["env"], cwd="/")
+    assert done.returncode == 2  # its usage, not the session's json.py
 
 
 def test_a_hooks_say_speaks_in_the_voice_its_terminal_holds():

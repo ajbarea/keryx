@@ -45,7 +45,7 @@ hide:
 <section class="landing-section landing-section--intro">
   <div class="section-inner">
     <h2 class="section-title">What does keryx do?</h2>
-    <p class="section-lead">After each reply, keryx says its gist out loud in one or two sentences: what happened, and what Claude needs from you. It also speaks permission prompts, and it stops talking when you send a new prompt. A local model writes the gist and a local voice speaks it, so nothing leaves your machine.</p>
+    <p class="section-lead">After each reply, keryx says its gist out loud in one or two sentences: what happened, and what Claude needs from you. It also speaks permission prompts, and it stops talking when you send a new prompt. A local model writes the gist and a local voice speaks it. With the default settings no reply leaves your machine; only setup goes online, to download the voice model and Python packages.</p>
   </div>
 </section>
 
@@ -62,7 +62,7 @@ hide:
       <div class="pipeline-step">
         <span class="step-icon material-symbols-outlined">memory</span>
         <span class="step-label">Daemon</span>
-        <span class="step-note">One per machine, one queue</span>
+        <span class="step-note">One per config folder, one queue</span>
       </div>
       <span class="pipeline-arrow material-symbols-outlined" aria-hidden="true">arrow_forward</span>
       <div class="pipeline-step">
@@ -104,7 +104,7 @@ hide:
       <a href="configuration/" class="feature-card" style="--card-accent: #3bc0cf">
         <span class="feature-icon material-symbols-outlined">tune</span>
         <div class="feature-name">Configuration</div>
-        <p>Every setting, its default and its environment variable.</p>
+        <p>Every setting, and what one session can set for itself.</p>
       </a>
       <a href="architecture/" class="feature-card" style="--card-accent: #e0a526">
         <span class="feature-icon material-symbols-outlined">account_tree</span>

@@ -1,6 +1,6 @@
 # Reply clips
 
-keryx keeps each session's latest spoken reply as one WAV beside klepsydra's fleet folder, so the wall can play it again from the session's card. keryx only writes; klepsydra reads. Turn it off with the `reply_clips` setting (`KERYX_REPLY_CLIPS=0`).
+keryx keeps each session's latest spoken reply as one WAV beside klepsydra's fleet folder, so the wall can play it again from the session's card. keryx only writes; klepsydra reads. Turn it off with the `reply_clips` setting.
 
 ## Where
 
