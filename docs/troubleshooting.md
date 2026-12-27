@@ -112,5 +112,6 @@ stops the command with an error, so nothing is saved over it. Fix or remove the 
 
 ## Music stays quiet after a crash
 
-keryx writes each ducked app's original volume to `keryx-ducked.txt` in `audio_dir` before it
+keryx writes each ducked app's original volume to `keryx-ducked.txt` in
+`/mnt/c/Windows/Temp/keryx`, whatever `audio_dir` says, before it
 lowers anything. The next player restores whatever that file records when it starts.

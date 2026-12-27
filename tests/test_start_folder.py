@@ -93,7 +93,8 @@ def daemon(cache, monkeypatch):
 
 @pytest.mark.parametrize("script, args, stdin", RUNS)
 def test_nothing_comes_from_the_folder_it_starts_in(script, args, stdin, project, daemon, tmp_path):
-    set_stored(audio_dir=str(tmp_path / "audio"), ollama_host="http://[::1]:9")
+    # duck_apps: ducking is noted in the default audio folder, which may be the live one.
+    set_stored(audio_dir=str(tmp_path / "audio"), ollama_host="http://[::1]:9", duck_apps=[])
     stubs = tmp_path / "stubs"
     stubs.mkdir()
     uv = shutil.which("uv")

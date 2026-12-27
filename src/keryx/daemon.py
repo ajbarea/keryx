@@ -315,7 +315,9 @@ def build_speaker(
 
     player = WindowsPlayer(
         audio_dir=Path(cfg.audio_dir),
-        duck_dir=Path(cfg.duck_dir or cfg.audio_dir),
+        # The default folder, whatever this daemon's own: one that notes volumes apart from the
+        # others would save what another has lowered as the volume to go back to.
+        duck_dir=Path(Config.audio_dir),
         duck_apps=tuple(cfg.duck_apps),
         duck_ratio=cfg.duck_ratio,
     )

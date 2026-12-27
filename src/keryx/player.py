@@ -160,7 +160,9 @@ class WindowsPlayer:
                 code = resources.files("keryx").joinpath("ducker.cs").read_text()
                 (audio_dir / DUCKER_SOURCE).write_text(code)
                 source = windows_path(audio_dir / DUCKER_SOURCE)
-                state = windows_path((duck_dir or audio_dir) / DUCK_STATE)
+                notes = duck_dir or audio_dir
+                notes.mkdir(parents=True, exist_ok=True)
+                state = windows_path(notes / DUCK_STATE)
                 self._duck = f"duck {duck_ratio:g} {','.join(duck_apps)}"
         script = _PS_LOOP.replace("@STATE@", _quoted(state)).replace("@SOURCE@", _quoted(source))
         self._cmd = [powershell, "-NoProfile", "-NonInteractive", "-Command", script]

@@ -2,7 +2,6 @@ import http.client
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
 
@@ -853,12 +852,16 @@ class _Built:
         self.warm = warm
 
 
-def test_the_player_notes_ducked_volumes_where_the_other_daemons_do(monkeypatch):
-    cfg = Config(audio_dir="/mnt/z/a/config-1", distinct_voices=False)
-    assert _Built(monkeypatch, cfg).player_args["duck_dir"] == Path("/mnt/z/a/config-1")
-    cfg.duck_dir = "/mnt/z/a"
-    built = _Built(monkeypatch, cfg).player_args
-    assert (built["audio_dir"], built["duck_dir"]) == (Path("/mnt/z/a/config-1"), Path("/mnt/z/a"))
+def test_daemons_with_an_audio_folder_each_note_ducked_volumes_in_one_file(monkeypatch, tmp_path):
+    from keryx import player
+
+    monkeypatch.setattr(player, "windows_path", str)
+    monkeypatch.setattr(Config, "audio_dir", str(tmp_path / "usual"))
+    for own in ("a", "b"):
+        cfg = Config(audio_dir=str(tmp_path / own), distinct_voices=False)
+        made = player.WindowsPlayer(**_Built(monkeypatch, cfg).player_args)
+        assert f"$state = '{tmp_path / 'usual' / player.DUCK_STATE}'" in made._cmd[-1]
+    assert (tmp_path / "usual").is_dir()  # nothing else makes it when no daemon plays from it
 
 
 def test_the_speaker_voice_book_keeps_the_configured_reserved_voices(monkeypatch):

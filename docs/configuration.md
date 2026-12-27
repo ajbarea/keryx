@@ -90,7 +90,7 @@ deleted by keryx; remove it by hand once no daemon runs from it.
 
 While keryx speaks, apps in `duck_apps` drop to `duck_ratio` of their volume and come back a
 second after the last line. A duck covers every active output device. The original volumes are
-written to `keryx-ducked.txt` before anything changes, and a restart restores them, so a crash
+written to `/mnt/c/Windows/Temp/keryx/keryx-ducked.txt`, whatever `audio_dir` says, before anything changes, and a restart restores them, so a crash
 cannot leave the music down. A level you change by hand during speech is kept.
 
 To duck another app, name its Windows process in `config.json`, then run `keryx off` and `keryx on`:

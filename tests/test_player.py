@@ -336,6 +336,17 @@ def test_players_with_a_clip_folder_each_note_volumes_in_one_file(tmp_path, monk
     assert note in alone._cmd[-1] and note in other._cmd[-1]
 
 
+def test_no_place_to_note_volumes_means_no_ducking(echo_shell, tmp_path, on_windows_drive):
+    shell, log = echo_shell
+    (tmp_path / "file").write_text("")
+    p = WindowsPlayer(shell, tmp_path, ("Spotify",), 0.25, duck_dir=tmp_path / "file" / "keryx")
+    p.duck()
+    p.unduck()
+    p.play(tmp_path / "a.wav", 0, threading.Event())
+    p.close()
+    assert "duck" not in log.read_text() and "play" in log.read_text()
+
+
 # One app whose volume is `Level`, in place of Windows' audio sessions.
 ONE_APP = """
     public static float Level = 1f;
@@ -388,6 +399,8 @@ def test_daemons_that_speak_at_once_put_the_music_back(tmp_path):
         Duck; Say 'the only one crashes'
         Unduck; Say 'the next one starts'
         Duck; [KeryxDucker]::Die(); Unduck; Say 'one ends halfway'
+        try { [void][KeryxDucker]::Duck("$PSScriptRoot/none/state", 'app', 0.25) } catch {}
+        Say 'the note cannot be written'
         [KeryxDucker]::Speak($s, 3, 300); Say 'all at once'
     """)
     home = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "POWERSHELL_TELEMETRY_OPTOUT": "1"}
@@ -406,6 +419,7 @@ def test_daemons_that_speak_at_once_put_the_music_back(tmp_path):
         "the only one crashes 0.25 True",
         "the next one starts 1 False",
         "one ends halfway 1 False",
+        "the note cannot be written 1 False",
         "all at once 1 False",
     ], done.stderr
 

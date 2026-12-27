@@ -110,20 +110,13 @@ def test_two_daemons_do_not_write_one_anothers_clips(folder, monkeypatch, tmp_pa
 
     monkeypatch.setattr(daemon, "configure_logging", lambda **_: None)
     folders = []
-    monkeypatch.setattr(
-        daemon,
-        "serve",
-        lambda cfg: folders.append((cfg.audio_dir, cfg.duck_dir or cfg.audio_dir)) or True,
-    )
+    monkeypatch.setattr(daemon, "serve", lambda cfg: folders.append(cfg.audio_dir) or True)
     for name in ("usual", "other", "third"):
         folder(name)
         set_stored(audio_dir="/mnt/z/a")
         assert cli.main(["daemon"]) == 0
-    clips = [clip for clip, _ in folders]
-    assert clips[0] == "/mnt/z/a" and len(set(clips)) == 3
-    assert all(Path(f).parent == Path("/mnt/z/a") for f in clips[1:])
-    # Ducked volumes are noted in one place, or one daemon saves what another has lowered.
-    assert {ducked for _, ducked in folders} == {"/mnt/z/a"}
+    assert folders[0] == "/mnt/z/a" and len(set(folders)) == 3
+    assert all(Path(f).parent == Path("/mnt/z/a") for f in folders[1:])
 
 
 def test_a_new_folders_daemon_starts_from_the_voices_already_given(folder):

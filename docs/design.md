@@ -203,7 +203,8 @@ session's instance id, original and lowered volume to `keryx-ducked.txt` before 
 anything; an unduck restores a session only if its
 volume is still the lowered one, so a level changed by hand meanwhile is kept. A new player
 restores anything that file still records, and the loop restores again when its stdin
-closes, so a crash cannot leave the music down. Daemons with a config folder each share that file,
+closes, so a crash cannot leave the music down. The file is in the default audio folder
+whatever `audio_dir` says, so daemons with a config folder each share it,
 so the first of two that speak at once lowers the music and the first to finish restores it; a player restarted mid-speech ducks again. The speaker ducks before the first clip of a
 run of speech and restores after 1 s with nothing queued, being synthesized or playing; a
 reply still waiting on the summarizer does not hold the music down.

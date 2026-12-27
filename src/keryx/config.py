@@ -127,9 +127,6 @@ class Config:
 
     # Not a setting: what is wrong with the file this was loaded from, which turns speech off.
     problem = ""
-    # Nor is this: where ducked volumes are noted when not in `audio_dir`. Daemons with a clip
-    # folder each share it, or one would save what another has lowered as the volume to go back to.
-    duck_dir = ""
 
     @classmethod
     def load(cls, env: bool = True) -> Config:
