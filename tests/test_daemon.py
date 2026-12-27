@@ -853,6 +853,16 @@ def test_shorten_uses_the_model_when_there_is_room(monkeypatch):
     assert built.shorten(LONG_REPLY) == "Parser fixed."
 
 
+def test_a_short_reply_is_logged_by_length_and_path_only(monkeypatch, caplog):
+    # A reply this short is spoken as written, so logging the spoken words logs it whole (#143).
+    built = _Built(monkeypatch, Config(distinct_voices=False), loaded=True)
+    with caplog.at_level("INFO", logger="keryx"):
+        line = built.shorten("The password reset for **Dana** is done.")
+    assert line == "The password reset for Dana is done."
+    assert "shortened 40 chars to 36 (direct)" in caplog.text
+    assert "Dana" not in caplog.text
+
+
 def test_warm_does_not_load_the_model_when_memory_is_low(monkeypatch, caplog):
     built = _Built(monkeypatch, Config(distinct_voices=False), ram=9000, vram=1000)
     with caplog.at_level("INFO", logger="keryx"):

@@ -293,7 +293,7 @@ def build_speaker(
             log,
             logging.INFO,
             "reply.shortened",
-            f"shortened {len(text)} chars to {line!r} ({path}) in {seconds:.2f}s",
+            f"shortened {len(text)} chars to {len(line)} ({path}) in {seconds:.2f}s",
             chars=len(text),
             path=path,
             duration_ms=round(seconds * 1000, 3),

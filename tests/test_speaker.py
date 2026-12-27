@@ -196,6 +196,31 @@ def test_a_line_that_cannot_be_said_is_logged_with_whose_it_was(tmp_path, caplog
     }
 
 
+def test_a_line_that_fails_is_logged_by_length_not_by_its_words(tmp_path, caplog):
+    # A short reply fits in any excerpt, so the failure lines give a length only (#143).
+    def cannot(_text):
+        raise RuntimeError("no summary")
+
+    class Mute(FakeVoice):
+        def synth(self, text, voice=None):
+            raise RuntimeError("no audio")
+
+    class NoText(Speaker):
+        @staticmethod
+        def _text(utt):
+            raise RuntimeError("no line")
+
+    for speaker, shorten in ((Speaker, cannot), (Speaker, lambda t: t), (NoText, lambda t: t)):
+        sp = speaker(shorten, Mute(), FakePlayer(), tmp_path)
+        sp.submit(Utterance("Dana is done.", session="s1"))
+        wait_idle(sp)
+        sp.close()
+    said = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert "could not shorten 13 chars" in said
+    assert said.count("could not synthesize 13 chars") >= 2
+    assert "Dana" not in caplog.text
+
+
 def test_a_synthesis_error_does_not_silence_later_speech(tmp_path):
     player = FakePlayer()
     sp = Speaker(lambda t: t, BrokenVoice(), player, tmp_path)

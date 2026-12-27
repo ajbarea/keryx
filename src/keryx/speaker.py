@@ -232,7 +232,7 @@ class Speaker:
             try:
                 line = self._shorten(utt.text)
             except Exception:
-                failed("reply.shorten_failed", f"could not shorten {utt.text[:80]!r}", utt)
+                failed("reply.shorten_failed", f"could not shorten {len(utt.text)} chars", utt)
                 line = ""
             with self._cond:
                 if utt.cancelled.is_set():
@@ -296,7 +296,7 @@ class Speaker:
                 if self._replies is not None and utt.kind == "reply":
                     self._replies.save(utt.session, said)
             except Exception:
-                failed("clip.synth_failed", f"could not synthesize {utt.text[:80]!r}", utt)
+                failed("clip.synth_failed", f"could not synthesize {len(utt.text)} chars", utt)
             finally:
                 self._play_q.put(_Clip(utt))
         self._play_q.put(None)
@@ -319,7 +319,7 @@ class Speaker:
             wav = self._audio_dir / slot_name(next(self._slots))
             seconds = write_wav(wav, samples, rate)
         except Exception:
-            failed("clip.synth_failed", f"could not synthesize {sentence[:80]!r}", utt)
+            failed("clip.synth_failed", f"could not synthesize {len(sentence)} chars", utt)
             return None
         levels: list[float] = []
         if self._signal is not None:
@@ -415,7 +415,8 @@ class Speaker:
 
 
 def failed(event: str, message: str, utt: Utterance) -> None:
-    """Log the exception being handled, with whose line it cost."""
+    """Log the exception being handled, with whose line it cost. A `message` about
+    the line gives its length, never its words."""
     facts = {"source": utt.source, "session_id": utt.session, "terminal": utt.terminal}
     applog.event(
         log,

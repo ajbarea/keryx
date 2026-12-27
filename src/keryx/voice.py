@@ -223,13 +223,18 @@ class KokoroVoice:
     def synth(self, text: str, voice: VoiceSpec | None = None) -> tuple[np.ndarray, int]:
         spec = voice or self.voice
         spliced = splice(text, lambda part: self._kokoro.tokenizer.phonemize(part, spec.lang))
-        samples, rate = self._kokoro.create(
-            text if spliced is None else spliced,
-            voice=self.style(spec),
-            speed=self.speed,
-            lang=spec.lang,
-            is_phonemes=spliced is not None,
-        )
+        style = self.style(spec)
+        try:
+            samples, rate = self._kokoro.create(
+                text if spliced is None else spliced,
+                voice=style,
+                speed=self.speed,
+                lang=spec.lang,
+                is_phonemes=spliced is not None,
+            )
+        except ValueError:
+            # Kokoro's own message quotes the words it could not say, and the log keeps it.
+            raise ValueError(f"Kokoro refused {len(text)} chars at speed {self.speed:g}") from None
         # Kokoro's voices range from -19 to -23 LUFS; level them, loud enough for over music.
         return normalize(samples, rate, self.loudness), rate
 

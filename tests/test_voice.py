@@ -1,8 +1,10 @@
+import traceback
+
 import numpy as np
 import pytest
 import soundfile as sf
 
-from keryx.voice import default_voice, render_wav
+from keryx.voice import KokoroVoice, default_voice, render_wav
 from keryx.voices import POOL, VoiceSpec
 
 
@@ -17,6 +19,25 @@ def test_a_typo_or_missing_voice_falls_back_to_the_pool_lead():
 def test_a_voice_removed_from_kokoro_falls_back():
     # If Kokoro lacked af_nicole, the default-synth path must fall back, not fail.
     assert default_voice("af_nicole", {"af_heart", "af_bella"}) == POOL[0]
+
+
+def test_an_error_from_kokoro_does_not_repeat_the_words():
+    # The error is logged with its traceback, and Kokoro's quotes the text (#143).
+    class Refuses:
+        def get_voice_style(self, name):
+            return np.zeros(4, dtype=np.float32)
+
+        def create(self, text, **_):
+            raise ValueError(f"Nothing to synthesize, {text!r} produced no phonemes")
+
+    voice = KokoroVoice.__new__(KokoroVoice)  # no model files
+    voice._kokoro, voice._styles, voice.speed = Refuses(), {}, 1.0
+    words = "Dana is done."
+    with pytest.raises(ValueError) as caught:
+        voice.synth(words, VoiceSpec(("af_heart",)))
+    shown = "".join(traceback.format_exception(caught.value))
+    assert "Kokoro refused 13 chars at speed 1" in shown
+    assert words not in shown
 
 
 class StubEngine:
