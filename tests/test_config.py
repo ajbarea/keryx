@@ -1,5 +1,6 @@
 import json
 import os
+from dataclasses import fields
 
 import pytest
 
@@ -30,39 +31,61 @@ def test_unknown_keys_are_ignored():
     assert (cfg.voice, cfg.enabled, cfg.problem) == ("am_adam", True, "")
 
 
-def test_env_overrides_file(monkeypatch):
-    Config(voice="am_adam").save()
+def test_a_sessions_own_settings_override_the_file(monkeypatch):
+    Config(voice="am_adam", speak_only=["other"]).save()
     monkeypatch.setenv("KERYX_VOICE", "bf_emma")
-    monkeypatch.setenv("KERYX_SPEED", "1.3")
+    monkeypatch.setenv("KERYX_SPEAK_ONLY", "a, b ,")
     monkeypatch.setenv("KERYX_ENABLED", "off")
     cfg = Config.load()
-    assert (cfg.voice, cfg.speed, cfg.enabled) == ("bf_emma", 1.3, False)
+    assert (cfg.voice, cfg.speak_only, cfg.enabled) == ("bf_emma", ["a", "b"], False)
 
 
-def test_a_bad_env_value_keeps_the_default(monkeypatch, caplog):
-    monkeypatch.setenv("KERYX_SPEED", "fast")
-    assert Config.load().speed == Config().speed
-    [record] = caplog.records
-    assert record.levelname == "WARNING"
-    assert record.getMessage() == f"KERYX_SPEED='fast' is not a float; using {Config().speed!r}"
+# A value for every other setting, that each would take if it were read.
+OTHERS = {
+    "distinct_voices": "false",
+    "reserved_voices": "am_michael",
+    "speed": "1.3",
+    "loudness": "-30",
+    "volume": "40",
+    "model": "gemma4:cloud",
+    "ollama_host": "http://tester:hunter2@elsewhere:9",
+    "keep_alive": "0",
+    "min_free_ram_mb": "0",
+    "min_free_vram_mb": "0",
+    "duck_apps": "chrome",
+    "duck_ratio": "0.9",
+    "speaking_signal": "false",
+    "reply_clips": "false",
+    "audio_dir": "/tmp/elsewhere",
+}
 
 
-def test_duck_apps_come_from_a_comma_separated_env_var(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("KERYX_DUCK_APPS", "Spotify, chrome ,")
-    assert Config.load().duck_apps == ["Spotify", "chrome"]
+def test_every_setting_is_one_sessions_own_or_the_files():
+    assert {f.name for f in fields(Config)} == {"enabled", "voice", "speak_only", *OTHERS}
 
 
-def test_ducking_defaults_to_spotify_at_a_quarter(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.delenv("KERYX_DUCK_APPS", raising=False)
+@pytest.mark.parametrize("name", OTHERS)
+def test_no_session_sets_for_the_others_what_one_daemon_does(name, monkeypatch, caplog):
+    """The daemon has the environment of whichever session started it."""
+    variable = f"KERYX_{name.upper()}"
+    monkeypatch.setenv(variable, OTHERS[name])
+    assert Config.load() == Config()
+    assert f"{variable} is not read" in caplog.text
+    assert "hunter2" not in caplog.text
+
+
+def test_ducking_defaults_to_spotify_at_a_quarter():
     cfg = Config.load()
     assert (cfg.duck_apps, cfg.duck_ratio) == (["Spotify"], 0.25)
 
 
 @pytest.mark.parametrize(
     ("field", "bad"),
-    [("duck_apps", "Spotify"), ("duck_apps", [1, 2]), ("duck_ratio", "half"), ("enabled", "yes")],
+    [
+        *(("duck_apps", "Spotify"), ("duck_apps", [1, 2]), ("duck_ratio", "half")),
+        *(("speed", float("nan")), ("speed", float("-inf")), ("loudness", float("nan"))),
+        *(("speed", 10**400), ("duck_ratio", float("nan")), ("enabled", "yes")),
+    ],
 )
 def test_a_value_of_the_wrong_type_turns_speech_off(tmp_path, monkeypatch, caplog, field, bad):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
@@ -86,11 +109,19 @@ def test_a_whole_number_speed_is_kept(tmp_path, monkeypatch):
     assert (cfg.speed, cfg.duck_ratio) == (1, 0)
 
 
-def test_an_env_override_follows_the_defaults_type_not_the_files(monkeypatch):
-    config_dir().mkdir(parents=True)
-    (config_dir() / "config.json").write_text('{"speed": 1}')
-    monkeypatch.setenv("KERYX_SPEED", "1.3")
-    assert Config.load().speed == 1.3
+@pytest.mark.parametrize(("value", "want"), [(9e99, 2.0), (2.1, 2.0), (0, 0.5), (-3, 0.5)])
+def test_a_speed_kokoro_refuses_becomes_the_nearest_it_takes(caplog, value, want):
+    set_stored(speed=value)
+    cfg = Config.load(env=False)
+    assert (cfg.speed, cfg.enabled) == (want, True)
+    assert "speed" in caplog.text
+
+
+@pytest.mark.parametrize("value", [0.5, 1, 2.0])
+def test_a_speed_kokoro_takes_is_kept(caplog, value):
+    set_stored(speed=value)
+    assert Config.load(env=False).speed == value
+    assert caplog.text == ""
 
 
 def _broken_file(kind):
@@ -101,6 +132,8 @@ def _broken_file(kind):
         path.mkdir()
     elif kind == "a link to nothing":
         path.symlink_to(path.with_name("gone.json"))
+    elif kind == "a pipe":
+        os.mkfifo(path)  # opening it would wait for a writer
     elif kind == "not permitted":
         if os.geteuid() == 0:
             pytest.skip("root reads anything")
@@ -114,7 +147,7 @@ def _broken_file(kind):
 
 BROKEN = [
     *("[1, 2]", '"text"', "null", "42", "{broken", "", "[" * 100_000, b"\xff\xfe\x00"),
-    *("a folder", "a link to nothing", "not permitted"),
+    *("a folder", "a link to nothing", "a pipe", "not permitted"),
 ]
 
 
@@ -155,15 +188,6 @@ def test_a_broken_file_does_not_change_the_volume_of_a_line_being_said():
     assert read() == 30
 
 
-def test_the_model_server_is_set_in_the_file_only(monkeypatch, caplog):
-    set_stored(ollama_host="http://127.0.0.1:1")
-    monkeypatch.setenv("KERYX_OLLAMA_HOST", "http://tester:hunter2@elsewhere:9")
-    monkeypatch.setenv("KERYX_MODEL", "other:1b")
-    cfg = Config.load()
-    assert (cfg.ollama_host, cfg.model) == ("http://127.0.0.1:1", "other:1b")
-    assert "KERYX_OLLAMA_HOST is not read" in caplog.text and "hunter2" not in caplog.text
-
-
 def test_set_stored_writes_only_what_it_is_given():
     config_dir().mkdir(parents=True)
     (config_dir() / "config.json").write_text('{"voice": "am_adam"}')
@@ -174,16 +198,26 @@ def test_set_stored_writes_only_what_it_is_given():
     }
 
 
-def test_set_stored_keeps_a_file_it_cannot_read_beside_the_new_one():
+def test_set_stored_keeps_a_file_it_cannot_read_beside_the_new_one(caplog):
     config_dir().mkdir(parents=True)
     (config_dir() / "config.json").write_text("{broken")
     set_stored(enabled=False)
     assert json.loads((config_dir() / "config.json").read_text()) == {"enabled": False}
     assert (config_dir() / "config.json.bad").read_text() == "{broken"
-    # An empty file has nothing to keep, and must not replace what is kept.
+    # A second broken file must not replace the first, which may hold every setting.
+    (config_dir() / "config.json").write_text("{again")
+    set_stored(enabled=False)
+    assert (config_dir() / "config.json.bad").read_text() == "{broken"
+    assert (config_dir() / "config.json.bad.1").read_text() == "{again"
+    (config_dir() / "config.json").write_text("{third")
+    set_stored(enabled=False)
+    assert "config.json.bad.2" in caplog.text
+    assert (config_dir() / "config.json.bad.1").read_text() == "{again"
+    # An empty file has nothing to keep.
     (config_dir() / "config.json").write_text("")
     set_stored(enabled=False)
     assert (config_dir() / "config.json.bad").read_text() == "{broken"
+    assert not (config_dir() / "config.json.bad.3").exists()
 
 
 def test_set_stored_does_not_move_an_empty_object_with_whitespace():
@@ -205,11 +239,9 @@ def test_set_stored_survives_a_file_it_may_not_read():
     assert (config_dir() / "config.json.bad").exists()
 
 
-def test_speaking_signal_defaults_on_and_has_an_env_override(monkeypatch, tmp_path):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+def test_speaking_signal_and_reply_clips_default_on():
     assert Config.load().speaking_signal is True
-    monkeypatch.setenv("KERYX_SPEAKING_SIGNAL", "off")
-    assert Config.load().speaking_signal is False
+    assert Config.load().reply_clips is True
 
 
 def _write(tmp_path, monkeypatch, data):
@@ -229,19 +261,6 @@ def test_keep_alive_defaults_to_five_minutes():
 def test_keep_alive_from_the_file_is_kept_as_a_string(tmp_path, monkeypatch, raw, expected):
     _write(tmp_path, monkeypatch, {"keep_alive": raw})
     assert Config.load(env=False).keep_alive == expected
-
-
-def test_keep_alive_env_override(tmp_path, monkeypatch):
-    monkeypatch.setenv("KERYX_KEEP_ALIVE", "0")
-    assert Config.load().keep_alive == "0"
-
-
-def test_a_keep_alive_env_value_that_is_not_a_duration_is_not_used(tmp_path, monkeypatch, caplog):
-    # `keryx status` prints the loaded config, so it must hold the value actually in use.
-    monkeypatch.setenv("KERYX_KEEP_ALIVE", "abc")
-    with caplog.at_level("WARNING", logger="keryx"):
-        assert Config.load().keep_alive == "5m"
-    assert "abc" in caplog.text
 
 
 @pytest.mark.parametrize("bad", [True, False, ["5m"], None, "soon", "5M", "", "nan"])
@@ -267,27 +286,10 @@ def test_a_memory_threshold_of_the_wrong_type_falls_back(tmp_path, monkeypatch, 
     assert Config.load(env=False).min_free_ram_mb == 2048
 
 
-def test_memory_threshold_env_override(monkeypatch):
-    monkeypatch.setenv("KERYX_MIN_FREE_RAM_MB", "0")
-    assert Config.load().min_free_ram_mb == 0
-
-
-def test_reply_clips_default_on_and_have_an_env_override(monkeypatch, tmp_path):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    assert Config.load().reply_clips is True
-    monkeypatch.setenv("KERYX_REPLY_CLIPS", "off")
-    assert Config.load().reply_clips is False
-
-
 def test_reserved_voices_defaults_to_empty_and_loads_from_config(tmp_path, monkeypatch):
     assert Config.load().reserved_voices == []
     _write(tmp_path, monkeypatch, {"reserved_voices": ["am_michael", "bf_emma"]})
     assert Config.load(env=False).reserved_voices == ["am_michael", "bf_emma"]
-
-
-def test_reserved_voices_env_override(monkeypatch):
-    monkeypatch.setenv("KERYX_RESERVED_VOICES", "am_michael,bf_emma")
-    assert Config.load().reserved_voices == ["am_michael", "bf_emma"]
 
 
 @pytest.mark.parametrize("bad", [True, 123, "am_michael", None])
@@ -303,11 +305,6 @@ def test_volume_defaults_to_100_and_loads_from_file(tmp_path, monkeypatch):
     assert Config.load(env=False).volume == 50
     _write(tmp_path, monkeypatch, {"volume": 0})
     assert Config.load(env=False).volume == 0
-
-
-def test_volume_env_override(monkeypatch):
-    monkeypatch.setenv("KERYX_VOLUME", "40")
-    assert Config.load().volume == 40
 
 
 @pytest.mark.parametrize("bad", [True, False, "50", None, float("nan")])
@@ -332,14 +329,6 @@ def test_volume_as_a_float_in_file_rounds(tmp_path, monkeypatch, caplog, value, 
     with caplog.at_level("WARNING", logger="keryx"):
         assert Config.load(env=False).volume == want
     assert caplog.text == ""
-
-
-@pytest.mark.parametrize(("bad", "want"), [("-1", 0), ("101", 100), ("loud", 100), ("50.5", 100)])
-def test_volume_invalid_in_env_falls_back_and_logs(monkeypatch, caplog, bad, want):
-    monkeypatch.setenv("KERYX_VOLUME", bad)
-    with caplog.at_level("WARNING", logger="keryx"):
-        assert Config.load().volume == want
-    assert "volume" in caplog.text.lower()
 
 
 def test_write_raw_replaces_the_file_whole(tmp_path, monkeypatch):

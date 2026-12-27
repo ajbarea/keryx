@@ -1,17 +1,12 @@
-"""The daemon as `keryx daemon` starts it, for test_local_model.py, with a made-up voice in place
-of Kokoro, so nothing is downloaded."""
+"""`keryx daemon` with a made-up voice in place of Kokoro, so nothing is downloaded."""
 
 import sys
 
 from talking_daemon import Tone
 
 from keryx import daemon
-from keryx.config import Config
+from keryx.__main__ import main
 
 if __name__ == "__main__":
     daemon.KokoroVoice = lambda *a: Tone()  # ty: ignore[invalid-assignment]
-    cfg = Config.load()
-    cfg.audio_dir = sys.argv[1]
-    if len(sys.argv) > 2:
-        daemon.configure_logging(to_terminal=False)
-    daemon.serve(cfg)
+    sys.exit(main(["daemon"]))

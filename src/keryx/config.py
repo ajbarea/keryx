@@ -1,14 +1,17 @@
-"""User settings in `$XDG_CONFIG_HOME/keryx/config.json`, with env overrides."""
+"""User settings in `$XDG_CONFIG_HOME/keryx/config.json`; a session may override its own few."""
 
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import logging
 import math
 import os
 import re
 import shutil
+import stat
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
@@ -112,8 +115,8 @@ class Config:
 
     @classmethod
     def load(cls, env: bool = True) -> Config:
-        """Settings from the file, then `KERYX_*` env overrides unless `env` is False.
-        `KERYX_ENABLED` can only turn speech off, and `KERYX_OLLAMA_HOST` is not read.
+        """Settings from the file, then, unless `env` is False, the ones this session's
+        environment may set for itself (`PER_SESSION`). `KERYX_ENABLED` can only turn speech off.
 
         A file that is there but cannot be read, or that gives a setting a value of the wrong
         type, turns speech off, and `problem` says why. Only a missing file means the defaults."""
@@ -141,27 +144,14 @@ class Config:
         cfg = cls(
             **{f.name: raw[f.name] for f in fields(cls) if f.name in raw and f.name not in misfits}
         )
-        for f in fields(cls) if env else ():
-            value = os.environ.get(f"KERYX_{f.name.upper()}")
-            if value is not None and f.name == "ollama_host":
-                if value != cfg.ollama_host:
-                    log.warning(OLLAMA_HOST_UNREAD)
-            elif value is not None:
-                # By the default's type: a file value such as `1` for a float must not make
-                # `KERYX_SPEED=1.3` an int.
-                kind = type(getattr(defaults, f.name))
-                try:
-                    wanted = _coerce(value, kind)
-                    # `keryx off` is for every session, whatever one's environment says.
-                    setattr(cfg, f.name, cfg.enabled and wanted if f.name == "enabled" else wanted)
-                except ValueError:
-                    log.warning(
-                        "KERYX_%s=%r is not a %s; using %r",
-                        f.name.upper(),
-                        value,
-                        kind.__name__,
-                        getattr(cfg, f.name),
-                    )
+        for name in PER_SESSION if env else ():
+            value = os.environ.get(variable(name))
+            if value is not None:
+                wanted = _coerce(value, type(getattr(defaults, name)))
+                # `keryx off` is for every session, whatever one's environment says.
+                setattr(cfg, name, cfg.enabled and wanted if name == "enabled" else wanted)
+        if env and (unread := unread_settings()):
+            log.warning(not_read(unread))
         if keep_alive_seconds(cfg.keep_alive) is None:
             log.warning(
                 "keep_alive %r is not seconds or a duration such as 10m; using %s",
@@ -173,6 +163,13 @@ class Config:
             nearest = min(max(cfg.volume, 0), 100)
             log.warning("volume %r is outside 0 to 100; using %s", cfg.volume, nearest)
             cfg.volume = nearest
+        slowest, fastest = SPEEDS
+        if not (slowest <= cfg.speed <= fastest):
+            nearest = min(max(cfg.speed, slowest), fastest)
+            log.warning(
+                "speed %r is outside %s to %s; using %s", cfg.speed, slowest, fastest, nearest
+            )
+            cfg.speed = nearest
         if misfits:
             wrong = (f'"{n}" is not {_KINDS[type(getattr(defaults, n))]}' for n in misfits)
             problem = f"{config_path()}: {', '.join(wrong)}"
@@ -200,9 +197,33 @@ _KINDS = {
     list: "a list of texts",
 }
 
-# One session's environment must not decide where every session's replies go: the daemon has the
-# environment of whichever session started it, and `status` and `off` run in another's.
-OLLAMA_HOST_UNREAD = "KERYX_OLLAMA_HOST is not read; the Ollama server is set in config.json"
+# The speeds Kokoro takes; it refuses every sentence at any other.
+SPEEDS = (0.5, 2.0)
+
+# The settings a session's environment may set, for that session alone: its hook reads them. The
+# rest are the daemon's, and it has the environment of whichever session started it. One session
+# must not decide where every session's replies go, what is kept of them or how they sound.
+PER_SESSION = ("enabled", "voice", "speak_only")
+
+
+def variable(name: str) -> str:
+    """The environment variable named for a setting."""
+    return f"KERYX_{name.upper()}"
+
+
+def unread_settings() -> list[str]:
+    """The settings this environment names that only `config.json` sets."""
+    names = (f.name for f in fields(Config) if f.name not in PER_SESSION)
+    return [n for n in names if variable(n) in os.environ]
+
+
+def not_read(names: list[str]) -> str:
+    """What to say of `unread_settings`: names only, since a value may hold a login."""
+    verb = "is" if len(names) == 1 else "are"
+    return (
+        f"{', '.join(map(variable, names))} {verb} not read: one daemon speaks for every session,"
+        " so config.json sets this"
+    )
 
 
 def plain_address(address: str) -> str:
@@ -221,6 +242,8 @@ def _stored() -> tuple[dict, str]:
     is no file)."""
     path = config_path()
     try:
+        if not stat.S_ISREG(path.stat().st_mode):  # opening a pipe would wait for a writer
+            return {}, f"{path} is not a regular file"
         raw = json.loads(path.read_text())
     except FileNotFoundError:
         # A link to a file that is gone is not "no settings": it names some.
@@ -273,7 +296,7 @@ def volume_reader() -> Callable[[], int]:
         except OSError:
             key = None
         if key != key_seen:
-            key_seen, cfg = key, Config.load()
+            key_seen, cfg = key, Config.load(env=False)
             if not cfg.problem:  # else speech ends; the rest of a line must not turn loud
                 volume = cfg.volume
         return volume
@@ -284,8 +307,9 @@ def volume_reader() -> Callable[[], int]:
 def set_stored(**changes: object) -> None:
     """Write `changes` into the file, leaving its other keys, and the defaults, as they are.
 
-    A file that cannot be read as an object is kept as `config.json.bad` first. It may have
-    turned speech off or named who speaks, so the new one keeps speech off unless told otherwise.
+    A file that cannot be read as an object is kept as `config.json.bad` first, or as
+    `config.json.bad.1` and so on when there is one already. It may have turned speech off or
+    named who speaks, so the new one keeps speech off unless told otherwise.
     """
     path = config_path()
     raw, problem = _stored()
@@ -293,8 +317,11 @@ def set_stored(**changes: object) -> None:
         raw, kept = {"enabled": False}, "nothing in it to keep"
         with contextlib.suppress(OSError):
             if path.stat().st_size:
-                path.replace(path.with_name(path.name + ".bad"))
-                kept = f"the old one is {path.name}.bad"
+                names = itertools.chain([".bad"], (f".bad.{n}" for n in itertools.count(1)))
+                free = (path.with_name(path.name + end) for end in names)
+                aside = next(p for p in free if not os.path.lexists(p))
+                path.replace(aside)
+                kept = f"the old one is {aside.name}"
         log.warning(
             "%s; wrote a new one with speech %s and every other setting, speak_only too, back"
             " at its default (%s)",
@@ -324,7 +351,9 @@ def _fits(value: object, default: object) -> bool:
     if isinstance(default, bool):
         return isinstance(value, bool)
     if isinstance(default, float):
-        return isinstance(value, int | float) and not isinstance(value, bool)
+        # Not NaN, an infinity or a whole number too large for a float.
+        number = isinstance(value, int | float) and not isinstance(value, bool)
+        return number and abs(value) <= sys.float_info.max
     if isinstance(default, list):
         return isinstance(value, list) and all(isinstance(v, str) for v in value)
     if isinstance(default, int):
@@ -337,7 +366,7 @@ def _coerce(value: str, kind: type) -> object:
         return value.strip().lower() in {"1", "true", "yes", "on"}
     if kind is list:
         return [part.strip() for part in value.split(",") if part.strip()]
-    return kind(value)
+    return value
 
 
 # A speak_only file larger than this names nobody: the hook reads it on every event.

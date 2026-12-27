@@ -16,7 +16,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from keryx.config import OLLAMA_HOST_UNREAD, Config, config_path, log_dir, plain_address, read_raw
+from keryx.config import (
+    Config,
+    config_path,
+    log_dir,
+    not_read,
+    plain_address,
+    read_raw,
+    unread_settings,
+)
 from keryx.headroom import DIRECT
 
 UV_INSTALL = "curl -LsSf https://astral.sh/uv/install.sh | sh"
@@ -106,6 +114,19 @@ def _is_local(hostname: str) -> bool:
     return address.is_loopback or address.is_unspecified
 
 
+def _in_cloud(model: str) -> bool:
+    """Whether Ollama runs a model of this name on its own servers, by the rule Ollama uses
+    (internal/modelref in its source): the tag is `cloud` or ends in `-cloud`."""
+    _, tagged, tag = model.strip().lower().rpartition(":")
+    return bool(tagged) and (tag == "cloud" or (tag.endswith("-cloud") and "/" not in tag))
+
+
+def _cloud(model: str, server: str) -> Check:
+    fix = f'fix: to keep replies here, set "model" to a local one, such as {Config().model}'
+    detail = f"{model} does not run here: replies it shortens are sent to {server}"
+    return Check("optional", "cloud-model", detail, (f"{fix}, in {config_path()}",))
+
+
 def _memory(env: dict[str, str] | None) -> Check:
     if env is None:
         return Check(
@@ -186,19 +207,28 @@ def checks(
         detail = f"cannot write {closed}, so keryx speaks without a log"
         fix = f"fix: make {closed} writable, then run keryx off and keryx on"
         found.append(Check("optional", "log", detail, (fix,)))
-    in_use = (daemon or {}).get("ollama_host")
-    if in_use and in_use != plain_address(cfg.ollama_host):
+    if unread := unread_settings():
+        names = ", ".join(f'"{name}"' for name in unread)
+        fix = f"fix: set {names} in {config_path()} and remove the variable from the environment"
+        found.append(Check("optional", "environment", not_read(unread), (fix,)))
+    running = daemon or {}
+    stale = []
+    if (used := running.get("model")) is not None and used != cfg.model:
+        stale.append(f"the model {used}" if used else "no model")
+    if (server := running.get("ollama_host")) and server != plain_address(cfg.ollama_host):
+        stale.append(f"the server {server}")
+    if stale:
         found.append(
             Check(
                 "optional",
-                "ollama-host",
-                f"the running daemon still uses {in_use}; it reads this setting when it starts",
+                "daemon",
+                f"the running daemon still uses {' and '.join(stale)}; it reads its settings when"
+                " it starts",
                 ("fix: keryx off, then keryx on",),
             )
         )
-    elif os.environ.get("KERYX_OLLAMA_HOST", cfg.ollama_host) != cfg.ollama_host:
-        fix = f'fix: set "ollama_host" in {config_path()}'
-        found.append(Check("optional", "ollama-host", OLLAMA_HOST_UNREAD, (fix,)))
+    in_use = dict.fromkeys((cfg.model, used or ""))  # the file's model, and the daemon's if another
+    found += [_cloud(model, "Ollama's servers") for model in in_use if _in_cloud(model)]
     host = cfg.ollama_host.rstrip("/")
     if not cfg.model:
         found += [Check("n/a", n, "no summarizer model is set") for n in ("ollama", "model")]
@@ -219,6 +249,14 @@ def checks(
         else:
             found.append(Check("ok", "ollama", f"{host} answers"))
             pulled = cfg.model in names or f"{cfg.model}:latest" in names
+            # A copy of a cloud model under a plain name still names the server it runs on.
+            remote = [
+                str(m["remote_host"])
+                for m in tags
+                if m.get("remote_host") and m.get("name") in (cfg.model, f"{cfg.model}:latest")
+            ]
+            if remote and not _in_cloud(cfg.model):
+                found.append(_cloud(cfg.model, plain_address(remote[0])))
             found.append(
                 Check("ok", "model", cfg.model)
                 if pulled
@@ -240,32 +278,15 @@ def checks(
     if WINDOWS_DRIVE.match(cfg.audio_dir):
         found.append(Check("ok", "audio-dir", cfg.audio_dir))
     else:
-        # Name where the value comes from, and a fix that outlasts this shell (#25).
-        setting = f'fix: set "audio_dir": "{DEFAULT_AUDIO_DIR}" in {config_path()}'
-        if "KERYX_AUDIO_DIR" in os.environ:  # set, even empty, it overrides the file
-            source = "KERYX_AUDIO_DIR in the environment"
-            # Open shells and tmux's global environment keep the variable after the profile
-            # loses it, and the daemon inherits whatever its spawner carries.
-            fixes = (
-                "fix: remove KERYX_AUDIO_DIR where it is set: a shell profile, or the"
-                " env block of Claude Code's settings.json",
-                "fix: under tmux, also run: tmux set-environment -gu KERYX_AUDIO_DIR",
-                "fix: from a new shell, start again every Claude Code session that had it"
-                " (this one too), then run keryx off and keryx on",
-            )
-        elif "audio_dir" in read_raw():
-            source = str(config_path())
-            fixes = (setting,)
-        else:
-            source = "the default"
-            fixes = (setting,)
+        source = str(config_path()) if "audio_dir" in read_raw() else "the default"
+        fix = f'fix: set "audio_dir": "{DEFAULT_AUDIO_DIR}" in {config_path()}'
         found.append(
             Check(
                 "missing",
                 "audio-dir",
                 f"{cfg.audio_dir} (from {source}) is not on a Windows drive;"
                 " Windows plays only from its own drives",
-                fixes,
+                (fix,),
             )
         )
     return found

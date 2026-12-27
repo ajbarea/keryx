@@ -76,6 +76,13 @@ def configure_logging(to_terminal: bool) -> None:
     # The phonemizer warns on every sentence it cannot place a stress mark in. Its own level
     # cannot be set: importing it, which happens when Kokoro loads, resets it to WARNING.
     logging.getLogger("phonemizer").addFilter(errors_only)
+    # Kokoro's debug lines hold each sentence as phonemes, and it takes its level from LOG_LEVEL,
+    # which the session that started the daemon may have set for a program of its own.
+    logging.getLogger("kokoro_onnx").addFilter(no_details)
+
+
+def no_details(record: logging.LogRecord) -> bool:
+    return record.levelno >= logging.WARNING
 
 
 def errors_only(record: logging.LogRecord) -> bool:
@@ -406,16 +413,16 @@ def _serve_locked(
     last_activity = time.monotonic()
 
     def status() -> dict:
-        # The address this daemon uses, whatever the file says since.
+        # The model and address this daemon uses, whatever the file says since.
         used = plain_address(cfg.ollama_host) if cfg.model else None
-        return {"last_reply": state.get("last_reply"), "ollama_host": used}
+        return {"last_reply": state.get("last_reply"), "model": cfg.model, "ollama_host": used}
 
     latest_prompt: dict[str, str] = {}
     try:
         # `keryx off` saves the setting, then sends quit. Saved before this check (even while
         # the voice loaded, with no socket to quit): exit here. Saved after it: the quit finds
         # this socket listening.
-        if not Config.load().enabled:
+        if not Config.load(env=False).enabled:
             applog.event(log, logging.INFO, "daemon.off", "turned off while starting, exiting")
             return
         while True:

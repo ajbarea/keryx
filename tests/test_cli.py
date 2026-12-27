@@ -8,7 +8,7 @@ import pytest
 
 from keryx import __main__ as cli
 from keryx import client, version
-from keryx.config import Config, cache_dir, config_dir, log_dir
+from keryx.config import Config, cache_dir, config_dir, log_dir, set_stored
 from keryx.voices import VoiceSpec, stock
 
 
@@ -273,9 +273,9 @@ def test_off_then_on_persists(sent, capsys, monkeypatch):
 
 def test_on_off_never_persists_env_overrides(sent, monkeypatch):
     monkeypatch.setattr("keryx.summarize.OllamaClient.unload", lambda self: None)
-    monkeypatch.setenv("KERYX_MODEL", "temporary:1b")
+    monkeypatch.setenv("KERYX_VOICE", "bf_emma")
     cli.main(["off"])
-    assert Config.load(env=False).model == Config().model
+    assert Config.load(env=False).voice == Config().voice
 
 
 def test_on_off_write_only_the_enabled_key(sent, monkeypatch):
@@ -1095,7 +1095,21 @@ def test_volume_refuses_extra_arguments(capsys):
     assert "usage" in capsys.readouterr().err
 
 
-def test_volume_notes_when_env_overrides(monkeypatch, capsys):
+def test_volume_holds_whatever_one_session_says(monkeypatch, capsys):
     monkeypatch.setenv("KERYX_VOLUME", "25")
     assert cli.main(["volume", "50"]) == 0
-    assert "KERYX_VOLUME in the environment overrides this" in capsys.readouterr().out
+    assert Config.load().volume == 50
+    assert "overrides" not in capsys.readouterr().out
+
+
+def test_the_daemon_takes_no_setting_from_the_session_that_starts_it(monkeypatch):
+    from keryx import daemon
+
+    set_stored(voice="am_adam")
+    monkeypatch.setenv("KERYX_VOICE", "bf_emma")
+    monkeypatch.setenv("KERYX_ENABLED", "false")
+    served = []
+    monkeypatch.setattr(daemon, "configure_logging", lambda **_: None)
+    monkeypatch.setattr(daemon, "serve", lambda cfg: served.append(cfg) or True)
+    assert cli.main(["daemon"]) == 0
+    assert (served[0].voice, served[0].enabled) == ("am_adam", True)

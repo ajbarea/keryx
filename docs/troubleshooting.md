@@ -11,7 +11,7 @@ went wrong. Most lines name their `event`, such as `clip.play_failed`, and a req
 Claude Code session that sent it (`session_id`). keryx speaks without a log when it cannot write
 one, and `keryx status` says so.
 
-`KERYX_LOG_LEVEL=debug` in the daemon's environment logs more.
+`KERYX_LOG_LEVEL=debug` in the environment of the session that starts the daemon logs more.
 
 ## keryx says it needs uv
 
@@ -54,9 +54,8 @@ speaking in about 1 to 2 seconds.
 ## Ollama is not reachable
 
 When the summarizer fails or Ollama is down, keryx speaks the opening sentences of the reply
-instead of a rewrite. Check that Ollama runs at `ollama_host`, which is set in `config.json` and
-not by `KERYX_OLLAMA_HOST`, and that the model is pulled
-(`ollama pull gemma3:4b`).
+instead of a rewrite. Check that Ollama runs at the `ollama_host` in `config.json`, and that the
+model is pulled (`ollama pull gemma3:4b`).
 
 ## A large local model runs partly on the CPU
 

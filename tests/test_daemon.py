@@ -463,6 +463,7 @@ def clean_logging(monkeypatch):
     if applog._current is not None:
         atexit.unregister(applog._current._goodbye)
     logging.getLogger("phonemizer").removeFilter(daemon.errors_only)
+    logging.getLogger("kokoro_onnx").removeFilter(daemon.no_details)
     for h in root.handlers[:]:
         if h not in before[0]:
             root.removeHandler(h)
@@ -531,6 +532,31 @@ def test_phonemizer_warnings_stay_out_of_the_log(tmp_path, monkeypatch, clean_lo
     logging.getLogger("phonemizer").error("real failure")
     text = (tmp_path / "keryx" / "log" / "daemon.log").read_text()
     assert "mismatch" not in text and "real failure" in text
+
+
+def test_what_is_said_stays_out_of_the_log_whatever_a_session_asks_kokoro_to_log(
+    tmp_path, monkeypatch, capsys, clean_logging
+):
+    import importlib
+    import logging
+
+    from keryx import daemon
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("KERYX_LOG_LEVEL", "debug")
+    daemon.configure_logging(to_terminal=False)
+    # A session at work on another program may have LOG_LEVEL set, which Kokoro's package reads
+    # when it is imported; its debug lines hold each sentence as phonemes.
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    module = importlib.import_module("kokoro_onnx.log")
+    monkeypatch.setattr(module.log, "level", module.log.level)
+    module._create_logger()
+    assert module.log.isEnabledFor(logging.DEBUG)
+    module.log.debug("Phonemes: made-up words")
+    module.log.warning("no accelerated onnxruntime")
+    text = (tmp_path / "keryx" / "log" / "daemon.log").read_text()
+    assert "made-up" not in text + capsys.readouterr().err
+    assert "no accelerated" in text
 
 
 def test_a_spawned_daemon_keeps_what_it_writes_to_stderr_in_a_private_file(tmp_path, monkeypatch):
@@ -1013,14 +1039,12 @@ def test_the_daemon_never_takes_a_sessions_voice_as_its_default(tmp_path, monkey
     monkeypatch.setenv("KERYX_VOICE", "bf_emma")
     monkeypatch.setenv("TRACEPARENT", f"00-{'a' * 32}-{'b' * 16}-01")
     monkeypatch.setenv("TRACESTATE", "vendor=1")
-    monkeypatch.setenv("KERYX_SPEED", "1.3")
     seen = {}
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(kw))
     client.spawn()
     assert "KERYX_VOICE" not in seen["env"]
     # Or every later session's lines would carry this one's trace id.
     assert not {"TRACEPARENT", "TRACESTATE"} & seen["env"].keys()
-    assert seen["env"]["KERYX_SPEED"] == "1.3"
 
 
 def test_a_hooks_say_speaks_in_the_voice_its_terminal_holds():

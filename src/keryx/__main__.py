@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -265,8 +266,6 @@ def _reserve(cfg: Config, targets: list[str]) -> int:
     else:
         print("no voice is reserved")
     print("note: the daemon reads this when it starts (keryx off, then keryx on)")
-    if Config.load().reserved_voices != names:
-        print("note: KERYX_RESERVED_VOICES in the environment overrides this")
     return 0
 
 
@@ -286,8 +285,6 @@ def _volume(cfg: Config, targets: list[str]) -> int:
         return 2
     set_stored(volume=level)
     print(f"volume: {level}")
-    if Config.load().volume != level:
-        print("note: KERYX_VOLUME in the environment overrides this")
     return 0
 
 
@@ -332,7 +329,8 @@ def _parse_say_args(args: list[str]) -> tuple[str | None, str | None, str]:
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     cmd = args[0] if args else "status"
-    cfg = Config.load()
+    # The daemon speaks for every session, so none's environment sets anything for it.
+    cfg = Config.load(env=cmd != "daemon")
 
     if cmd in ("hook", "replay-hook") and not cfg.enabled:
         if cfg.problem and cmd == "hook":
@@ -390,13 +388,17 @@ def main(argv: list[str] | None = None) -> int:
         ended = True
         if not enabled:
             # Off frees the GPU: the daemon exits (releasing Kokoro) and the model unloads.
-            ended = client.quit_daemon()
+            deadline = time.monotonic() + client.OFF_WAIT_SECONDS
+            ended = client.quit_daemon(client.OFF_WAIT_SECONDS)
             if cfg.model:
+                from http.client import HTTPException
+
                 from keryx.summarize import OllamaClient
 
-                with contextlib.suppress(OSError):
-                    limit = client.OFF_WAIT_SECONDS
-                    OllamaClient(cfg.model, cfg.ollama_host, load_timeout=limit).unload()
+                left = max(1.0, deadline - time.monotonic())
+                # ValueError, HTTPException: the settings name no address that can be asked.
+                with contextlib.suppress(OSError, ValueError, HTTPException):
+                    OllamaClient(cfg.model, cfg.ollama_host, load_timeout=left).unload()
         elif problem := Config.load().problem:
             print(f"keryx stays off: {problem}", file=sys.stderr)
             return 1

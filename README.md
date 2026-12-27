@@ -105,8 +105,9 @@ the next reply plays once a device is back.
 
 ## Settings
 
-`~/.config/keryx/config.json`, or an environment variable named `KERYX_<FIELD>`. Two are special:
-`KERYX_ENABLED` can only turn speech off, and `ollama_host` is read from the file only:
+`~/.config/keryx/config.json`. A session can set three things for itself in its environment:
+`KERYX_VOICE`, `KERYX_SPEAK_ONLY`, and `KERYX_ENABLED=false` to stay silent. Everything else is for
+every session, so only the file sets it:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -115,10 +116,10 @@ the next reply plays once a device is back.
 | `distinct_voices` | `true` | Give each terminal its own voice; `false` speaks every terminal in `voice` |
 | `speak_only` | `[]` | Only these sessions speak: session ids, or files (an absolute or `~` path) listing one id a line (text after a `#` is a comment), read at every hook event, so editing the file takes effect at once. A session id changes on `/clear`, so a file the caller keeps current (such as an orchestrator's session record) outlasts a raw id. Every other session's hook stops before the daemon, so it costs nothing. A file that cannot be read, is not a regular file, or is over 64 KiB names nobody. `[]`: every session speaks. Set it with `keryx speak-only` |
 | `reserved_voices` | `[]` | Voices handed to a session only when it asks with `KERYX_VOICE` or klepsydra gave it that face: never from the rotation, a repo's home voice, or to a line with no terminal. A blend that includes one counts as reserved, a session already holding one gives it up, and `keryx voice` refuses one. Names as `keryx voice` takes them (`michael` or `am_michael`). For an orchestrator's voice, so no worker sounds like it. Set it with `keryx reserve` |
-| `speed` | `1.0` | Speaking rate |
+| `speed` | `1.0` | Speaking rate, `0.5` to `2.0` |
 | `loudness` | `-16.0` | Loudness (LUFS) every sentence is brought to before it plays |
 | `volume` | `100` | Speech volume (`0` to `100`, applied on a -40 dB to 0 dB curve after loudness normalization; `0` mutes). Read as each sentence is synthesized, so a change reaches the speech within the few sentences already queued. In the file, out-of-range numbers clamp to `0` or `100` and a float rounds. Set it with `keryx volume` |
-| `model` | `gemma3:4b` | Ollama model that shortens replies; empty to speak the opening sentences instead |
+| `model` | `gemma3:4b` | Ollama model that shortens replies; empty to speak the opening sentences instead. A cloud model (such as `gemma4:cloud`) sends them to Ollama's servers |
 | `ollama_host` | `http://localhost:11434` | Ollama server |
 | `duck_apps` | `["Spotify"]` | Windows process names turned down while keryx speaks; `[]` for none |
 | `duck_ratio` | `0.25` | The share of their volume ducked apps keep |

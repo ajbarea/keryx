@@ -140,3 +140,36 @@ def test_off_does_not_wait_long_for_a_model_server_that_never_answers(monkeypatc
         began = time.monotonic()
         assert cli.main(["off"]) == 0
         assert time.monotonic() - began < 10
+
+
+def test_off_has_one_limit_for_the_daemon_and_the_model_server(monkeypatch):
+    lock = socket_path().with_suffix(".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("w") as held, socket.create_server(("127.0.0.1", 0)) as silent:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        set_stored(model="m", ollama_host=f"http://127.0.0.1:{silent.getsockname()[1]}")
+        monkeypatch.setattr(client, "OFF_WAIT_SECONDS", 4.0)
+        began = time.monotonic()
+        assert cli.main(["off"]) == 1
+        assert time.monotonic() - began < 6
+
+
+def test_a_daemon_that_takes_a_request_and_says_nothing_does_not_stretch_the_limit(monkeypatch):
+    set_stored(model="")
+    lock = socket_path().with_suffix(".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("w") as held, socket.socket(socket.AF_UNIX) as frozen:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        frozen.bind(str(socket_path()))
+        frozen.listen(16)
+        monkeypatch.setattr(client, "OFF_WAIT_SECONDS", 1.0)
+        began = time.monotonic()
+        assert cli.main(["off"]) == 1
+        assert time.monotonic() - began < 3
+
+
+@pytest.mark.parametrize("address", ["", "http://127.0.0.1:port", "http://[::1", "nothing", "a b"])
+def test_off_works_whatever_the_model_servers_address_is(address, capsys):
+    set_stored(ollama_host=address)
+    assert cli.main(["off"]) == 0
+    assert "keryx is off" in capsys.readouterr().out

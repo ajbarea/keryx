@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from keryx import client, doctor
-from keryx.config import Config, cache_dir, log_dir
+from keryx.config import Config, cache_dir, log_dir, set_stored
 
 
 def _no_folder_allowed():
@@ -60,13 +60,14 @@ def test_a_daemon_starts_and_serves_without_a_log(closed, tmp_path, monkeypatch)
     cache_dir().mkdir(parents=True)
     for old in ("daemon.log", "daemon.stderr"):  # an upgrade moves these to the log folder
         (cache_dir() / old).write_text("old")
+    set_stored(audio_dir=str(tmp_path / "audio"))
     popen, seen = subprocess.Popen, {}
     with monkeypatch.context() as m:
         m.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(kw))
         client.spawn()
     script = Path(__file__).with_name("shortening_daemon.py")
     env = {**seen["env"], "PATH": str(tmp_path)}  # no powershell.exe: nothing can play
-    daemon = popen([sys.executable, str(script), str(tmp_path / "audio"), "log"], env=env)
+    daemon = popen([sys.executable, str(script)], env=env, stderr=subprocess.DEVNULL)
     try:
         for _ in range(200):
             assert daemon.poll() is None, "the daemon ended"
@@ -78,7 +79,7 @@ def test_a_daemon_starts_and_serves_without_a_log(closed, tmp_path, monkeypatch)
         else:
             raise AssertionError("the daemon never answered")
     finally:
-        client.quit_daemon()
+        client.quit_daemon(client.OFF_WAIT_SECONDS)
         daemon.wait(20)
 
 

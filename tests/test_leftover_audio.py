@@ -126,8 +126,9 @@ def test_only_a_dead_daemons_own_clips_go(kind, place, state, tmp_path, quiet_st
         assert (where / SLOT / SLOT).exists()
 
 
-def other_daemon(audio: Path) -> subprocess.Popen:
-    """A process that holds what a running daemon holds."""
+def other_daemon(audio: Path, cache: Path | None = None) -> subprocess.Popen:
+    """A process that holds what a running daemon holds, with its own cache folder if named."""
+    env = {**os.environ, **({"XDG_CACHE_HOME": str(cache)} if cache else {})}
     script = (
         "import fcntl, sys, time; from pathlib import Path; from keryx import daemon, client\n"
         "lock = client.daemon_lock(); lock.parent.mkdir(parents=True, exist_ok=True)\n"
@@ -139,6 +140,7 @@ def other_daemon(audio: Path) -> subprocess.Popen:
         [sys.executable, "-c", script, str(audio)],
         stdout=subprocess.PIPE,
         text=True,
+        env=env,
     )
     assert process.stdout and process.stdout.readline() == "ready\n"
     process.stdout.close()
@@ -160,6 +162,27 @@ def test_a_daemon_that_ends_takes_its_clips_with_it(tmp_path, monkeypatch):
     set_stored(enabled=False)
     daemon.serve(Config(audio_dir=str(audio)))
     assert list(audio.iterdir()) == []
+
+
+def test_a_daemon_that_ends_leaves_the_clips_of_one_that_runs(tmp_path, monkeypatch):
+    """Two daemons with one audio folder: only the one that holds it deletes there."""
+
+    class Nothing:
+        def stop(self, *a): ...
+        def close(self): ...
+
+    audio = tmp_path / "audio"
+    audio.mkdir()
+    (audio / SLOT).write_bytes(b"playing")
+    monkeypatch.setattr(daemon, "build_speaker", lambda *a: (Nothing(), Nothing(), None))
+    set_stored(enabled=False)
+    running = other_daemon(audio, tmp_path / "its-cache")
+    try:
+        assert daemon.serve(Config(audio_dir=str(audio))) is True
+        assert (audio / SLOT).read_bytes() == b"playing"
+    finally:
+        running.kill()
+        running.wait()
 
 
 @pytest.mark.parametrize("how", [signal.SIGKILL, signal.SIGTERM])

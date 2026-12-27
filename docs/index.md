@@ -104,7 +104,7 @@ hide:
       <a href="configuration/" class="feature-card" style="--card-accent: #3bc0cf">
         <span class="feature-icon material-symbols-outlined">tune</span>
         <div class="feature-name">Configuration</div>
-        <p>Every setting, its default and its environment variable.</p>
+        <p>Every setting, and what one session can set for itself.</p>
       </a>
       <a href="architecture/" class="feature-card" style="--card-accent: #e0a526">
         <span class="feature-icon material-symbols-outlined">account_tree</span>

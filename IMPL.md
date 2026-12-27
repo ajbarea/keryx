@@ -2,10 +2,11 @@
 
 ## Branch fix/safe-start: speech and replies stay where the settings say
 
-- **Slice**: `ollama_host` comes from `config.json` only and no request to Ollama uses a proxy; a broken
-  `config.json` means speech off; `KERYX_ENABLED` can only turn speech off; clips left by a killed daemon go at
-  the next start; `keryx off` waits for the daemon's end (30 s, else exit 1); a closed log folder no longer
-  silences keryx; docs corrected.
+- **Slice**: only `config.json` sets what the daemon does (`config.PER_SESSION` names the three settings a
+  session's environment has, and `KERYX_ENABLED` can only turn speech off); requests to Ollama use no proxy and
+  follow no redirect; `keryx status` tells of a cloud model; a broken `config.json` means speech off; clips left by
+  a killed daemon go at the next start; `keryx off` takes 30 s at most, else exits 1; a closed log folder no
+  longer silences keryx; docs corrected.
 - **Done**: code, docs and tests (`test_local_model`, `test_off`, `test_leftover_audio`, `test_closed_log_folder`,
   `test_config`, `test_cli`, `test_doctor`). A few start a daemon of their own, without sound, voice model or network.
 - **Next**: review, merge, then release 0.14.0.

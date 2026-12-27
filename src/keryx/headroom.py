@@ -12,11 +12,19 @@ from pathlib import Path
 NVIDIA_SMI = ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"]
 PROBE_TIMEOUT = 2
 
+
+class _StayHere(urllib.request.HTTPRedirectHandler):
+    """A redirect is an error: another server must not get to say what keryx speaks."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
+        return None
+
+
 # Every request to Ollama goes through this: straight to the server the settings name, never by a
 # proxy the environment names (an empty ProxyHandler turns those off, Python's urllib.request
 # docs). The daemon has the environment of the session that happened to start it, and a request
 # carries a whole reply.
-DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _StayHere)
 
 
 def mem_available_mb(meminfo: Path = Path("/proc/meminfo")) -> int | None:

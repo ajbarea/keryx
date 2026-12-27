@@ -1,12 +1,12 @@
 # Speaking signal
 
-While keryx plays a line, it writes `speaking.json` into klepsydra's fleet folder, so the wall can show which session is speaking. keryx only writes it; klepsydra reads. In the other direction keryx reads one field klepsydra writes: the session's `face`, from the same folder (below). Turn it off with the `speaking_signal` setting (`KERYX_SPEAKING_SIGNAL=0`).
+While keryx plays a line, it writes `speaking.json` into klepsydra's fleet folder, so the wall can show which session is speaking. keryx only writes it; klepsydra reads. In the other direction keryx reads one field klepsydra writes: the session's `face`, from the same folder (below). Turn it off with the `speaking_signal` setting.
 
 ## Where
 
 `<klepsydra dir>/fleet/speaking.json`, with the folder chosen as `hooks/klepsydra-fleet.sh` chooses it:
 
-1. `$KLEPSYDRA_DIR`, when set.
+1. `$KLEPSYDRA_DIR`, when set. The daemon has it from the session that started it.
 2. Under WSL: `/mnt/c/Users/$USER/AppData/Local/dev.ajsoftworks.klepsydra`.
 3. Elsewhere: `$XDG_DATA_HOME` (absolute only, else `~/.local/share`) plus `dev.ajsoftworks.klepsydra`.
 

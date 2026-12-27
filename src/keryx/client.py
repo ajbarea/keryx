@@ -78,7 +78,8 @@ def spawn() -> subprocess.Popen:
 LOCK_BUSY_EXIT = 75
 RETIRE_WAIT_SECONDS = 10.0
 
-# Well over what a daemon takes to end: 5 s for a client that stalls, then up to 17 s to close.
+# What `keryx off` takes at most, for the daemon and then the model server. Well over what a daemon
+# takes to end: 5 s for a client that stalls, then up to 17 s to close.
 OFF_WAIT_SECONDS = 30.0
 
 # A first run downloads ~350 MB of model files before the socket binds; hooks are async,
@@ -115,18 +116,19 @@ def send_or_spawn(request: dict, wait: float = SPAWN_WAIT_SECONDS) -> dict:
                 time.sleep(0.2)
 
 
-def quit_daemon() -> bool:
-    """Ask the daemon to quit; whether it has ended, waiting up to OFF_WAIT_SECONDS.
+def quit_daemon(limit: float) -> bool:
+    """Ask the daemon to quit; whether it has ended, waiting up to `limit` seconds.
 
     Its reply proves nothing. One waiting on another client answers late and plays on meanwhile,
     and one still loading its voice has no socket yet, so the request is sent until one takes it.
     """
-    deadline = time.monotonic() + OFF_WAIT_SECONDS
+    deadline = time.monotonic() + limit
     asked = False
     while True:
         if not asked:
             with contextlib.suppress(OSError, ValueError):
-                send({"op": "quit"})
+                left = deadline - time.monotonic()
+                send({"op": "quit"}, timeout=min(5.0, max(0.1, left)))
                 asked = True
         if ended():
             return True
