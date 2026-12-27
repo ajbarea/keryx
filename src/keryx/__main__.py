@@ -128,8 +128,9 @@ def _set_voice(cfg: Config, arg: str | None) -> int:
     if not reconciled and not _reconcile():
         return 1
     spoken = VoiceSpec.parse(label).spoken()
+    terminal = terminal_id()
     try:
-        reply = client.send_or_spawn({"op": "set_voice", "voice": label, "terminal": terminal_id()})
+        reply = client.send_or_spawn({"op": "set_voice", "voice": label, "terminal": terminal})
     except (OSError, ValueError) as exc:
         print(f"the daemon did not answer, voice unchanged: {exc}", file=sys.stderr)
         return 1
@@ -138,15 +139,40 @@ def _set_voice(cfg: Config, arg: str | None) -> int:
         return 1
     # Persist only a voice the daemon accepted, so a refusal never leaves config pointing at one.
     set_stored(voice=label)
+    pinned = bool(reply.get("pinned"))
     # The voice is set; a failed confirmation line must not crash the command.
+    line = f"Now speaking in {spoken}." if pinned else f"This is {spoken}."
     with contextlib.suppress(OSError, ValueError):
-        client.send_or_spawn(
-            {"op": "say", "kind": "notice", "text": f"Now speaking in {spoken}.", "voice": label}
-        )
-    # The pin is immediate; `voice` in config only leads new terminals once the daemon restarts.
-    here = "this terminal now" if reply.get("pinned") else "after keryx restarts"
-    print(f"voice set to {spoken}: {here}. New terminals follow once keryx restarts.")
+        client.send_or_spawn({"op": "say", "kind": "notice", "text": line, "voice": label})
+    print(_voice_set(label, spoken, pinned, bool(terminal), cfg.distinct_voices))
     return 0
+
+
+def _voice_set(label: str, spoken: str, pinned: bool, in_terminal: bool, distinct: bool) -> str:
+    """Who speaks in the voice just set. A pin acts at once; the config `voice` acts on files at
+    once and on the daemon when it restarts, where `pool()` never lets a specialty voice lead."""
+    from keryx.voices import SPECIALTY
+
+    if not distinct:
+        here = "this terminal now, " if pinned else ""
+        return f"voice set to {spoken}: {here}every terminal speaks in it once keryx restarts."
+    if pinned:
+        here = ": this terminal now."
+    else:
+        here = " for files `keryx say --out` writes; " + (
+            # The daemon started with other settings: this voice reserved, or one voice for all.
+            "this terminal has not changed. Run it again once keryx restarts."
+            if in_terminal
+            else "no terminal changes now. Run it inside Claude Code to change one."
+        )
+    if label in SPECIALTY:
+        order = f"The pool voices are still handed out before {spoken}."
+    else:
+        order = (
+            f"Once keryx restarts, {spoken} is the first voice handed out, "
+            "unless another terminal or repo has it."
+        )
+    return f"voice set to {spoken}{here} {order} A repo keeps the voice it has."
 
 
 def _speak_only(cfg: Config, targets: list[str]) -> int:

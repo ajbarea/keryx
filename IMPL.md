@@ -1,10 +1,13 @@
 # IMPL
 
-## Branch test/no-live-targets: no test can reach real files
+## Branch fix/small-1226: no reply text in the log (#143), and an honest `keryx voice` (#144)
 
-- **Slice** (test setup only): `tests/conftest.py` drops inherited `GIT_*` variables and moves the default audio folder and Ollama address off the live daemon's.
-- **Verify**: `uv run pytest tests/test_git_environment.py tests/test_daemon.py`
-- **Next**: PR, a fresh Opus review until one is clean, merge.
+- **Slice**: log lines give a line's length, also when it fails, and Kokoro's error by type and place only.
+  `keryx voice` says who speaks in the pick, in every case (`_voice_set`; the table is `CASES` in `tests/test_set_voice.py`).
+- **Done**: the findings of both reviews (message, docs, error cause, PR body; the log tests read the fields too).
+- **Verify**: `uv run pytest tests/test_set_voice.py tests/test_voice.py tests/test_speaker.py tests/test_daemon.py tests/test_cli.py`
+- **Next**: a short check of the last wording changes, then merge. Open question (#153), not in this PR: a specialty pick made outside
+  Claude Code is heard only in files, since `pool()` never lets one lead.
 
 ## Branch feat/shared-logger-654: the daemon logs through techne's shared logger (ajbarea/techne#654)
 

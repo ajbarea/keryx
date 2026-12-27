@@ -69,14 +69,24 @@ speak every terminal in `voice`.
 
 To change a voice, run `keryx voice` in a terminal (with `!` inside Claude Code): it plays a
 sample line in each voice, then asks you to pick one by number or name. `keryx voice bella` sets
-one straight away. The terminal you ran it in switches to the pick at once; it also becomes the
-`voice` that leads new terminals, which takes effect once the daemon restarts (`keryx off`, then
-on, or its idle exit). Other terminals keep theirs. A pick outranks klepsydra's face until that
-Claude Code process ends.
+one straight away. The terminal you ran it in switches to the pick at once, and other terminals
+keep theirs. With `distinct_voices` off, every terminal changes together, once the daemon restarts. A pick outranks klepsydra's face until that Claude Code process ends. A shell outside
+Claude Code has no voice of its own to switch, and keryx says so.
+
+The pick also becomes the `voice` setting. Files from `keryx say --out` use it at once,
+unless `KERYX_VOICE` names another. The daemon
+uses it once it restarts (`keryx off`, then on, or its idle exit):
+
+| Pick | What a new terminal gets after the restart |
+|---|---|
+| A pool voice, such as `bella` | The pick first, unless another terminal or repo has it |
+| A specialty voice, such as `nicole` | A free pool voice first |
+| Either, in a repo that already has a voice | The repo's own voice when it is free, `nicole` included |
+| Either, with `distinct_voices` off | The pick, like every other terminal |
 
 The picker offers the rotation pool plus a few specialty voices, such as the `nicole` headphone
-voice, which come next in rotation after the pool voices. The `voice` setting itself accepts any Kokoro voice, even one
-outside the picker.
+voice, which come next in rotation after the pool voices. The `voice` setting itself accepts any
+Kokoro voice, even one outside the picker.
 
 A line starts with the repo's name when it comes from a different repo than the last one.
 

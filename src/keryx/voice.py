@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import subprocess
+import traceback
 from collections.abc import Callable, Container
 from pathlib import Path
 from typing import Protocol
@@ -223,13 +224,24 @@ class KokoroVoice:
     def synth(self, text: str, voice: VoiceSpec | None = None) -> tuple[np.ndarray, int]:
         spec = voice or self.voice
         spliced = splice(text, lambda part: self._kokoro.tokenizer.phonemize(part, spec.lang))
-        samples, rate = self._kokoro.create(
-            text if spliced is None else spliced,
-            voice=self.style(spec),
-            speed=self.speed,
-            lang=spec.lang,
-            is_phonemes=spliced is not None,
-        )
+        style = self.style(spec)
+        try:
+            samples, rate = self._kokoro.create(
+                text if spliced is None else spliced,
+                voice=style,
+                speed=self.speed,
+                lang=spec.lang,
+                is_phonemes=spliced is not None,
+            )
+        except ValueError as exc:
+            # Its message can quote the words it could not say, and the log keeps a message and
+            # what it was raised from; only its type and place are safe to pass on.
+            *_, (frame, line) = traceback.walk_tb(exc.__traceback__)
+            place = "/".join(Path(frame.f_code.co_filename).parts[-2:])
+            raise ValueError(
+                f"Kokoro refused {len(text)} chars at speed {self.speed:g}: "
+                f"{type(exc).__name__} at {place}:{line}"
+            ) from None
         # Kokoro's voices range from -19 to -23 LUFS; level them, loud enough for over music.
         return normalize(samples, rate, self.loudness), rate
 

@@ -1,8 +1,12 @@
+import traceback
+
 import numpy as np
 import pytest
 import soundfile as sf
+from test_speaker import FakePlayer, wait_idle
 
-from keryx.voice import default_voice, render_wav
+from keryx.speaker import Speaker, Utterance
+from keryx.voice import KokoroVoice, default_voice, render_wav
 from keryx.voices import POOL, VoiceSpec
 
 
@@ -17,6 +21,57 @@ def test_a_typo_or_missing_voice_falls_back_to_the_pool_lead():
 def test_a_voice_removed_from_kokoro_falls_back():
     # If Kokoro lacked af_nicole, the default-synth path must fall back, not fail.
     assert default_voice("af_nicole", {"af_heart", "af_bella"}) == POOL[0]
+
+
+def _nothing_to_say(text):
+    raise ValueError(f"Nothing to synthesize, {text!r} produced no phonemes")
+
+
+def _stray_surrogate(text):
+    f"{text}\ud800".encode()
+
+
+def _bad_shape(text):
+    np.zeros(3).reshape(2, len(text))
+
+
+@pytest.mark.parametrize(
+    ("fault", "kind"),
+    [
+        (_nothing_to_say, "ValueError"),
+        (_stray_surrogate, "UnicodeEncodeError"),
+        (_bad_shape, "ValueError"),
+    ],
+)
+def test_an_error_from_kokoro_is_logged_by_type_and_place_not_by_its_words(
+    tmp_path, caplog, fault, kind
+):
+    # The error is logged with its traceback, and Kokoro's quotes the text (#143).
+    class Refuses:
+        def get_voice_style(self, name):
+            return np.zeros(4, dtype=np.float32)
+
+        def create(self, text, **_):
+            fault(text)
+
+    voice = KokoroVoice.__new__(KokoroVoice)  # no model files
+    voice.voice, voice.speed = VoiceSpec(("af_heart",)), 1.0
+    voice._kokoro, voice._styles = Refuses(), {}
+    speaker = Speaker(lambda t: t, voice, FakePlayer(), tmp_path)
+    speaker.submit(Utterance("Xylophone is done.", kind="notice"))
+    wait_idle(speaker)
+    speaker.close()
+
+    line = fault.__code__.co_firstlineno + 1
+    assert (
+        f"Kokoro refused 18 chars at speed 1: {kind} at tests/test_voice.py:{line}" in caplog.text
+    )
+    [record] = [r for r in caplog.records if r.levelname == "ERROR"]
+    logged = "".join(traceback.format_exception(*record.exc_info)) + repr(vars(record))
+    for text in (caplog.text, logged):
+        assert "ylophone" not in text
+        assert "surrogates not allowed" not in text
+        assert "cannot reshape" not in text
 
 
 class StubEngine:
