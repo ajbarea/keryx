@@ -872,6 +872,36 @@ def test_build_speaker_hands_keep_alive_to_the_summarizer(tmp_path, monkeypatch)
     assert seen["keep_alive"] == "90s"
 
 
+def test_build_speaker_with_keep_alive_zero_skips_prompt_warm_up(tmp_path, monkeypatch):
+    from keryx import daemon
+
+    warmed = []
+
+    class Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        def warm(self):
+            warmed.append(True)
+
+    for name, fake in {
+        "OllamaClient": Client,
+        "Speaker": lambda *a: None,
+        "WindowsPlayer": lambda **kw: None,
+        "KokoroVoice": lambda *a: type(
+            "V", (), {"voice": type("N", (), {"names": ["x"]}), "has": lambda self, n: True}
+        )(),
+    }.items():
+        monkeypatch.setattr(daemon, name, fake)
+    _speaker, _player, warm = daemon.build_speaker(
+        Config(keep_alive="0", distinct_voices=False, audio_dir=str(tmp_path / "audio"))
+    )
+    assert warm is None
+    handle({"op": "stop", "warm": True}, FakeSpeaker(), warm)
+    handle({"op": "warm"}, FakeSpeaker(), warm)
+    assert warmed == []
+
+
 def test_ping_carries_the_last_reply_path_when_a_status_is_given():
     reply = handle({"op": "ping"}, FakeSpeaker(), status=lambda: {"last_reply": "model"})
     assert reply["last_reply"] == "model" and reply["ok"] is True

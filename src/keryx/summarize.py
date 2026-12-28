@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import math
@@ -53,7 +54,7 @@ EXAMPLES = (
 # about 9.2e9 s; anything that long means "keep it loaded", which is -1.
 MAX_KEEP_ALIVE_SECONDS = 9e9
 # An empty /api/generate with keep_alive=0 unloads immediately in Ollama; when keep_alive is 0,
-# warm-up loads with Ollama's 5 m default so /api/chat can unload right after the reply.
+# generate() loads with this positive window first so /api/chat can unload right after the reply.
 WARM_DEFAULT_KEEP_ALIVE = 300
 
 
@@ -143,8 +144,9 @@ class OllamaClient:
 
     def generate(self, prompt: str, system: str) -> str:
         self.last_prompt_tokens = None
+        keep_alive = ollama_keep_alive(self.keep_alive)
         # Load first under the long timeout; `timeout` then bounds generation alone.
-        self.warm()
+        self._load(WARM_DEFAULT_KEEP_ALIVE if keep_alive == 0 else keep_alive)
         messages = [{"role": "system", "content": system}]
         for message, spoken in EXAMPLES:
             messages.append({"role": "user", "content": _framed(message)})
@@ -155,7 +157,7 @@ class OllamaClient:
             "messages": messages,
             "stream": False,
             "think": False,
-            "keep_alive": ollama_keep_alive(self.keep_alive),
+            "keep_alive": keep_alive,
             "truncate": False,
             "options": {"temperature": 0.2, "num_predict": NUM_PREDICT, "num_ctx": NUM_CTX},
         }
@@ -165,16 +167,23 @@ class OllamaClient:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with DIRECT.open(req, timeout=self.timeout) as resp:
-                data = json.load(resp)
-        except urllib.error.HTTPError as exc:
-            # 400 on 0.35.0; any status whose body names an overflow counts, in case one relays it.
-            with exc:
-                overflow = _overflow(exc.read().decode("utf-8", "replace"))
-            if overflow is None:
-                raise
-            self.last_prompt_tokens = overflow.prompt_tokens
-            raise overflow from exc
+            try:
+                with DIRECT.open(req, timeout=self.timeout) as resp:
+                    data = json.load(resp)
+            except urllib.error.HTTPError as exc:
+                # 400 on 0.35.0; any status whose body names an overflow counts, in case one
+                # relays it.
+                with exc:
+                    overflow = _overflow(exc.read().decode("utf-8", "replace"))
+                if overflow is None:
+                    raise
+                self.last_prompt_tokens = overflow.prompt_tokens
+                raise overflow from exc
+        except Exception:
+            if keep_alive == 0:
+                with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
+                    self.unload()
+            raise
         count = data.get("prompt_eval_count")
         if isinstance(count, int) and not isinstance(count, bool):
             self.last_prompt_tokens = count
@@ -183,7 +192,9 @@ class OllamaClient:
     def warm(self) -> None:
         """Load the model now (an empty generate) so the next reply skips the cold load."""
         keep_alive = ollama_keep_alive(self.keep_alive)
-        self._load(WARM_DEFAULT_KEEP_ALIVE if keep_alive == 0 else keep_alive)
+        if keep_alive == 0:
+            return
+        self._load(keep_alive)
 
     def unload(self) -> None:
         """Hand the model's VRAM back now instead of when `keep_alive` runs out."""

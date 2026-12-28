@@ -48,7 +48,7 @@ from keryx.pronounce import Lexicon
 from keryx.replies import ReplyClips, replies_dir
 from keryx.speaker import Speaker, SpeechQueue, Utterance, slot_names
 from keryx.speaking import SpeakingSignal, face_of, fleet_dir
-from keryx.summarize import OllamaClient, spoken
+from keryx.summarize import OllamaClient, ollama_keep_alive, spoken
 from keryx.voice import KokoroVoice
 from keryx.voices import SELECTABLE, VoiceBook, VoiceSpec, holder
 
@@ -339,7 +339,7 @@ def build_speaker(
     signal = SpeakingSignal(fleet, cfg.speaking_signal)
     replies = ReplyClips(replies_dir(fleet), cfg.reply_clips)
     speaker = Speaker(shorten, voice, player, Path(cfg.audio_dir), book, Lexicon(), signal, replies)
-    return speaker, player, warm if client else None
+    return speaker, player, warm if client and ollama_keep_alive(cfg.keep_alive) != 0 else None
 
 
 def serve(
