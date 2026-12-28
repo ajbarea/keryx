@@ -83,6 +83,10 @@ RETIRE_WAIT_SECONDS = 10.0
 # takes to end: 5 s for a client that stalls, then up to 17 s to close.
 OFF_WAIT_SECONDS = 30.0
 
+# Rendering a multi-sentence reply on a CPU without a GPU (or behind another sentence) takes
+# more than the 5 s control-op timeout.
+RENDER_WAIT_SECONDS = 120.0
+
 # A first run downloads ~350 MB of model files before the socket binds; hooks are async,
 # so waiting costs the session nothing.
 SPAWN_WAIT_SECONDS = 900.0
@@ -152,6 +156,18 @@ def ended(sock_path: Path | None = None) -> bool:
         return True
     except OSError:  # held, or not ours to read
         return False
+
+
+def lock_held(sock_path: Path | None = None) -> bool:
+    """Whether a daemon currently holds its lock."""
+    try:
+        with open(daemon_lock(sock_path)) as fh:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
 
 
 def daemon_pid() -> str:

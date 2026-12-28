@@ -442,6 +442,109 @@ def test_say_out_works_when_keryx_is_off(monkeypatch, tmp_path):
     assert len(calls) == 1
 
 
+def _stand_in_daemon(sock_path: Path, delay: float, reply: dict, stop_event):
+    import socket
+    import threading
+
+    sock_path.parent.mkdir(parents=True, exist_ok=True)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(sock_path))
+    server.listen(4)
+    server.settimeout(0.1)
+
+    def serve():
+        try:
+            while not stop_event.is_set():
+                try:
+                    conn, _ = server.accept()
+                except TimeoutError:
+                    continue
+                with conn:
+                    client.read_all(conn)
+                    if not stop_event.wait(delay):
+                        conn.sendall((json.dumps(reply) + "\n").encode())
+        finally:
+            server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_say_out_waits_for_a_slow_daemon_without_loading_a_second_model(monkeypatch, tmp_path):
+    import threading
+
+    from keryx.config import socket_path
+
+    loaded = []
+
+    def fail_second_model(*a, **k):
+        loaded.append(True)
+        raise AssertionError("a second voice model was loaded")
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", fail_second_model)
+    stop = threading.Event()
+    thread = _stand_in_daemon(socket_path(), 5.5, {"ok": True, "seconds": 5.5}, stop)
+    try:
+        out = tmp_path / "slow.wav"
+        assert cli.main(["say", "--out", str(out), "Several slow sentences."]) == 0
+        assert not loaded
+        assert client.RENDER_WAIT_SECONDS >= 60
+    finally:
+        stop.set()
+        thread.join(2)
+
+
+def test_say_out_reports_busy_daemon_instead_of_loading_a_second_model(
+    monkeypatch, tmp_path, capsys
+):
+    import threading
+
+    from keryx.config import socket_path
+
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 0.3)
+    loaded = []
+
+    def fail_second_model(*a, **k):
+        loaded.append(True)
+        raise AssertionError("a second voice model was loaded")
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", fail_second_model)
+    stop = threading.Event()
+    thread = _stand_in_daemon(socket_path(), 2.0, {"ok": True, "seconds": 2.0}, stop)
+    try:
+        out = tmp_path / "busy.wav"
+        assert cli.main(["say", "--out", str(out), "Blocked."]) == 1
+        assert not loaded
+        err = capsys.readouterr().err
+        assert "daemon" in err and ("finish" in err or "busy" in err or "timed out" in err)
+    finally:
+        stop.set()
+        thread.join(2)
+
+
+def test_say_out_refuses_second_model_while_daemon_holds_lock_without_socket(
+    monkeypatch, tmp_path, capsys
+):
+    import fcntl
+
+    loaded = []
+
+    def fail_second_model(*a, **k):
+        loaded.append(True)
+        raise AssertionError("a second voice model was loaded")
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", fail_second_model)
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        out = tmp_path / "starting.wav"
+        assert cli.main(["say", "--out", str(out), "Starting."]) == 1
+    assert not loaded
+    assert "daemon" in capsys.readouterr().err
+
+
 def test_say_normal_speech_plays_via_daemon(sent):
     assert cli.main(["say", "Hello", "world"]) == 0
     assert sent["spawn"][0] == {"op": "say", "kind": "notice", "text": "Hello world"}

@@ -517,15 +517,31 @@ def main(argv: list[str] | None = None) -> int:
             # Try daemon first if running to reuse its loaded model
             try:
                 reply = client.send(
-                    {"op": "render", "text": text, "path": str(out_path), "voice": voice_label}
+                    {"op": "render", "text": text, "path": str(out_path), "voice": voice_label},
+                    timeout=client.RENDER_WAIT_SECONDS,
                 )
+            except (FileNotFoundError, ConnectionRefusedError) as exc:
+                if client.lock_held():
+                    print(
+                        f"keryx say: the daemon is busy and did not answer ({exc})",
+                        file=sys.stderr,
+                    )
+                    return 1
+            except (OSError, ValueError) as exc:
+                print(
+                    f"keryx say: the daemon did not finish rendering ({exc})",
+                    file=sys.stderr,
+                )
+                return 1
+            else:
                 if reply.get("ok"):
                     return 0
                 if not str(reply.get("error", "")).startswith("unknown op"):
-                    print(f"keryx say: {reply.get('error')}", file=sys.stderr)
+                    print(
+                        f"keryx say: {reply.get('error') or 'the daemon closed without replying'}",
+                        file=sys.stderr,
+                    )
                     return 1
-            except (OSError, ValueError):
-                pass
 
             # In-process synthesis (daemon-free fallback)
             try:
