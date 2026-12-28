@@ -49,7 +49,8 @@ def spawn() -> subprocess.Popen:
     move_old_logs(("daemon.stderr",))
     err = log_dir() / f"daemon{own_mark()}.stderr"
     with contextlib.suppress(OSError):
-        os.replace(err, err.with_name(f"{err.name}.1"))
+        if err.stat().st_size > 0:
+            os.replace(err, err.with_name(f"{err.name}.1"))
     try:
         fd = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     except OSError:  # no log is no reason for silence; `keryx status` names it
@@ -105,19 +106,23 @@ def send_or_spawn(request: dict, wait: float = SPAWN_WAIT_SECONDS) -> dict:
         try:
             return send(request)
         except (FileNotFoundError, ConnectionRefusedError):
-            daemon = spawn()
+            pass
         deadline = time.monotonic() + wait
+        daemon = None
         while True:
+            if daemon is None and not lock_held():
+                daemon = spawn()
             try:
                 return send(request)
             except (FileNotFoundError, ConnectionRefusedError):
                 if time.monotonic() > deadline:
                     raise
-                status = daemon.poll()
-                if status == LOCK_BUSY_EXIT:
-                    daemon = spawn()  # a retiring daemon still held the lock; try again
-                elif status is not None:
-                    raise  # exited for good (turned off, or failed to start)
+                if daemon is not None:
+                    status = daemon.poll()
+                    if status == LOCK_BUSY_EXIT:
+                        daemon = None  # a retiring daemon still held the lock; try again
+                    elif status is not None:
+                        raise  # exited for good (turned off, or failed to start)
                 time.sleep(0.2)
 
 
@@ -233,6 +238,6 @@ def replace_daemon(request: dict, reply: dict, sock_path: Path | None = None) ->
         with contextlib.suppress(OSError):
             send({"op": "quit"}, sock_path)
     deadline = time.monotonic() + RETIRE_WAIT_SECONDS
-    while sock_path.exists() and time.monotonic() < deadline:
+    while (sock_path.exists() or lock_held(sock_path)) and time.monotonic() < deadline:
         time.sleep(0.05)
     return send_or_spawn(request)

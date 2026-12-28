@@ -575,6 +575,88 @@ def test_a_spawned_daemon_keeps_what_it_writes_to_stderr_in_a_private_file(tmp_p
     assert err.read_text() == "" and stat.S_IMODE(err.stat().st_mode) == 0o600
     # The last daemon's words are kept beside it, not overwritten.
     assert (err.parent / "daemon.stderr.1").read_text() == "from the last daemon\n"
+    # A second spawn before anything is written to stderr keeps that backup intact.
+    client.spawn()
+    assert (err.parent / "daemon.stderr.1").read_text() == "from the last daemon\n"
+
+
+def test_replacing_a_slow_closing_daemon_keeps_its_last_stderr(tmp_path, monkeypatch):
+    import fcntl
+    import json
+    import socket
+    import subprocess
+
+    from keryx.config import log_dir, socket_path
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    err = log_dir() / "daemon.stderr"
+    err.parent.mkdir(parents=True)
+    err.write_text("last error before closing\n")
+
+    lock_path = client.daemon_lock()
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    locked = threading.Event()
+
+    def hold_lock():
+        with lock_path.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            locked.set()
+            time.sleep(3.0)
+
+    holder = threading.Thread(target=hold_lock, daemon=True)
+    holder.start()
+    assert locked.wait(2)
+
+    spawns = []
+    server_threads = []
+    stop_server = threading.Event()
+
+    def serve_once():
+        sock = socket_path()
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock))
+        srv.listen(4)
+        srv.settimeout(0.1)
+        try:
+            while not stop_server.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except TimeoutError:
+                    continue
+                with conn:
+                    client.read_all(conn)
+                    conn.sendall((json.dumps({"ok": True}) + "\n").encode())
+                    return
+        finally:
+            srv.close()
+
+    class Proc:
+        def __init__(self, status):
+            self._status = status
+
+        def poll(self):
+            return self._status
+
+    def fake_popen(cmd, **kw):
+        spawns.append(cmd)
+        if client.lock_held():
+            return Proc(client.LOCK_BUSY_EXIT)
+        t = threading.Thread(target=serve_once, daemon=True)
+        t.start()
+        server_threads.append(t)
+        return Proc(None)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    try:
+        reply = client.replace_daemon({"op": "warm", "version": "v"}, {"ok": True, "quit": True})
+        assert reply == {"ok": True}
+        assert len(spawns) == 1
+        assert (err.parent / "daemon.stderr.1").read_text() == "last error before closing\n"
+    finally:
+        stop_server.set()
+        holder.join(5)
+        for t in server_threads:
+            t.join(2)
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
