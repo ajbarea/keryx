@@ -567,9 +567,33 @@ def test_say_out_reports_busy_daemon_instead_of_loading_a_second_model(
         assert not loaded
         err = capsys.readouterr().err
         assert "daemon" in err and ("finish" in err or "busy" in err or "timed out" in err)
+        assert f"it may still write {out.resolve()} later" in err
     finally:
         stop.set()
         thread.join(2)
+
+
+def test_say_out_falls_back_when_socket_path_is_too_long(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / ("c" * 120)))
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "long-sock.wav"
+    assert cli.main(["say", "--out", str(out), "Long socket path."]) == 0
+    assert len(rendered) == 1
 
 
 def test_say_out_refuses_second_model_while_daemon_holds_lock_without_socket(

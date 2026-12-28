@@ -19,6 +19,7 @@ keryx daemon           run the speech daemon in the foreground
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -536,7 +537,18 @@ def main(argv: list[str] | None = None) -> int:
                         )
                         return 1
                     time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+                except TimeoutError:
+                    print(
+                        "keryx say: the daemon did not finish rendering; "
+                        f"it may still write {out_path} later",
+                        file=sys.stderr,
+                    )
+                    return 1
                 except (OSError, ValueError) as exc:
+                    if isinstance(exc, OSError) and (
+                        exc.errno == errno.ENAMETOOLONG or "AF_UNIX path too long" in str(exc)
+                    ):
+                        break
                     print(
                         f"keryx say: the daemon did not finish rendering ({exc})",
                         file=sys.stderr,
