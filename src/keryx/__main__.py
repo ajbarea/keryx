@@ -527,7 +527,12 @@ def main(argv: list[str] | None = None) -> int:
                 remaining = deadline - time.monotonic()
                 try:
                     reply = client.send(request, timeout=max(0.01, remaining))
-                except (FileNotFoundError, ConnectionRefusedError):
+                except (
+                    FileNotFoundError,
+                    ConnectionRefusedError,
+                    ConnectionResetError,
+                    BlockingIOError,
+                ):
                     if not client.lock_held():
                         break
                     if time.monotonic() >= deadline:

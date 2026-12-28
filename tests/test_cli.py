@@ -1,3 +1,4 @@
+import errno
 import io
 import json
 import subprocess
@@ -751,6 +752,79 @@ def test_say_out_falls_back_after_retiring_daemon_releases_lock(monkeypatch, tmp
         assert len(rendered) == 1
     finally:
         retiring.join(2)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ConnectionResetError(errno.ECONNRESET, "Connection reset by peer"),
+        BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable"),
+    ],
+    ids=["econnreset", "eagain"],
+)
+def test_say_out_retries_then_succeeds_on_reset_or_full_queue(monkeypatch, tmp_path, exc):
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 2.0)
+    monkeypatch.setattr(client, "lock_held", lambda *a, **k: True)
+    calls = []
+
+    def flaky_send(req, *a, **k):
+        calls.append(req)
+        if len(calls) == 1:
+            raise exc
+        return {"ok": True, "seconds": 0.4}
+
+    monkeypatch.setattr(client, "send", flaky_send)
+    monkeypatch.setattr(
+        "keryx.voice.KokoroVoice",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("a second voice model was loaded")),
+    )
+    out = tmp_path / "retry.wav"
+    assert cli.main(["say", "--out", str(out), "Retry render."]) == 0
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ConnectionResetError(errno.ECONNRESET, "Connection reset by peer"),
+        BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable"),
+    ],
+    ids=["econnreset", "eagain"],
+)
+def test_say_out_falls_back_in_process_after_reset_or_full_queue_when_daemon_gone(
+    monkeypatch, tmp_path, exc
+):
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 2.0)
+    held = iter([True, False])
+    monkeypatch.setattr(client, "lock_held", lambda *a, **k: next(held))
+    calls = []
+
+    def failing_send(req, *a, **k):
+        calls.append(req)
+        raise exc
+
+    monkeypatch.setattr(client, "send", failing_send)
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "fallback.wav"
+    assert cli.main(["say", "--out", str(out), "Fallback render."]) == 0
+    assert len(calls) == 2
+    assert len(rendered) == 1
+
 
 
 def test_say_normal_speech_plays_via_daemon(sent):
