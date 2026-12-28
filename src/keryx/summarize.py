@@ -73,6 +73,9 @@ def ollama_keep_alive(value: str) -> float:
 # 4-14 s with the model file in the page cache, 44 s read from disk (2026-10-02).
 LOAD_TIMEOUT = 120.0
 GENERATE_TIMEOUT = 30.0
+# Best-effort unload after a failed chat when keep_alive is 0: bound it to a few seconds so a
+# stalled Ollama cannot hold up the spoken fallback for the full LOAD_TIMEOUT.
+UNLOAD_TIMEOUT = 3.0
 
 # Replies this short are spoken as-is; anything longer goes through the model.
 DIRECT_MAX_CHARS = 200
@@ -182,7 +185,7 @@ class OllamaClient:
         except Exception:
             if keep_alive == 0:
                 with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
-                    self.unload()
+                    self.unload(timeout=min(self.load_timeout, UNLOAD_TIMEOUT))
             raise
         count = data.get("prompt_eval_count")
         if isinstance(count, int) and not isinstance(count, bool):
@@ -196,11 +199,11 @@ class OllamaClient:
             return
         self._load(keep_alive)
 
-    def unload(self) -> None:
+    def unload(self, timeout: float | None = None) -> None:
         """Hand the model's VRAM back now instead of when `keep_alive` runs out."""
-        self._load(0)
+        self._load(0, timeout=timeout)
 
-    def _load(self, keep_alive: float) -> None:
+    def _load(self, keep_alive: float, timeout: float | None = None) -> None:
         body = {
             "model": self.model,
             "keep_alive": keep_alive,
@@ -211,7 +214,7 @@ class OllamaClient:
             data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json"},
         )
-        with DIRECT.open(req, timeout=self.load_timeout) as resp:
+        with DIRECT.open(req, timeout=self.load_timeout if timeout is None else timeout) as resp:
             resp.read()
 
 

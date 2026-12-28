@@ -24,6 +24,7 @@ from keryx.summarize import (
     ROOM_TOKENS,
     SPOKEN_MAX_CHARS,
     SYSTEM_PROMPT,
+    UNLOAD_TIMEOUT,
     ContextOverflow,
     OllamaClient,
     _framed,
@@ -422,6 +423,49 @@ def test_generate_with_keep_alive_zero_does_not_unload_when_load_fails(slow_olla
     with pytest.raises(TimeoutError):
         client.generate("p", "s")
     assert SlowOllama.requests == ["/api/generate"]
+
+
+def test_generate_with_keep_alive_zero_bounds_unload_when_server_hangs_after_load():
+    stop = threading.Event()
+    calls: list[str] = []
+
+    class HangingOllama(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            calls.append(self.path)
+            if len(calls) == 1:
+                data = json.dumps({"done": True}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            stop.wait(15.0)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = QuietServer(("127.0.0.1", 0), HangingOllama)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        client = OllamaClient(
+            "m",
+            f"http://127.0.0.1:{server.server_address[1]}",
+            timeout=0.2,
+            load_timeout=10.0,
+            keep_alive="0",
+        )
+        t0 = time.monotonic()
+        line, path = spoken(LONG, client)
+        elapsed = time.monotonic() - t0
+    finally:
+        stop.set()
+        server.shutdown()
+        server.server_close()
+    assert calls == ["/api/generate", "/api/chat", "/api/generate"]
+    assert path == "fallback"
+    assert line.startswith("I changed the parser.")
+    assert elapsed < client.timeout + UNLOAD_TIMEOUT + 1.0
 
 
 def test_generate_with_positive_keep_alive_does_not_unload_on_chat_error(slow_ollama):
