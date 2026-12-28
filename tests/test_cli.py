@@ -528,6 +528,7 @@ def test_say_out_refuses_second_model_while_daemon_holds_lock_without_socket(
 ):
     import fcntl
 
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 0.3)
     loaded = []
 
     def fail_second_model(*a, **k):
@@ -542,7 +543,141 @@ def test_say_out_refuses_second_model_while_daemon_holds_lock_without_socket(
         out = tmp_path / "starting.wav"
         assert cli.main(["say", "--out", str(out), "Starting."]) == 1
     assert not loaded
-    assert "daemon" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "daemon" in err and "[Errno" not in err and "No such file" not in err
+
+
+def test_say_out_waits_for_starting_daemon_then_renders_via_socket(monkeypatch, tmp_path):
+    import fcntl
+    import threading
+    import time
+
+    from keryx.config import socket_path
+
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 2.0)
+    loaded = []
+
+    def fail_second_model(*a, **k):
+        loaded.append(True)
+        raise AssertionError("a second voice model was loaded")
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", fail_second_model)
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    stop = threading.Event()
+    locked = threading.Event()
+    server_threads = []
+
+    def start_soon():
+        with lock.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            locked.set()
+            time.sleep(0.25)
+            server_threads.append(
+                _stand_in_daemon(socket_path(), 0.05, {"ok": True, "seconds": 0.5}, stop)
+            )
+            stop.wait(2.0)
+
+    starter = threading.Thread(target=start_soon, daemon=True)
+    starter.start()
+    assert locked.wait(2)
+    try:
+        out = tmp_path / "starting.wav"
+        assert cli.main(["say", "--out", str(out), "Hello once ready."]) == 0
+        assert not loaded
+    finally:
+        stop.set()
+        starter.join(2)
+        for t in server_threads:
+            t.join(2)
+
+
+def test_say_out_shares_one_deadline_between_lock_wait_and_render(monkeypatch, tmp_path):
+    import fcntl
+    import threading
+    import time
+
+    from keryx.config import socket_path
+
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 0.5)
+    loaded = []
+
+    def fail_second_model(*a, **k):
+        loaded.append(True)
+        raise AssertionError("a second voice model was loaded")
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", fail_second_model)
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    stop = threading.Event()
+    locked = threading.Event()
+    server_threads = []
+
+    def slow_start_and_render():
+        with lock.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            locked.set()
+            time.sleep(0.25)
+            server_threads.append(
+                _stand_in_daemon(socket_path(), 0.5, {"ok": True, "seconds": 0.5}, stop)
+            )
+            stop.wait(2.0)
+
+    starter = threading.Thread(target=slow_start_and_render, daemon=True)
+    starter.start()
+    assert locked.wait(2)
+    try:
+        out = tmp_path / "combined-timeout.wav"
+        assert cli.main(["say", "--out", str(out), "Combined wait."]) == 1
+        assert not loaded
+    finally:
+        stop.set()
+        starter.join(2)
+        for t in server_threads:
+            t.join(2)
+
+
+def test_say_out_falls_back_after_retiring_daemon_releases_lock(monkeypatch, tmp_path):
+    import fcntl
+    import threading
+    import time
+
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 2.0)
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    locked = threading.Event()
+
+    def retire():
+        with lock.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            locked.set()
+            time.sleep(0.25)
+
+    retiring = threading.Thread(target=retire, daemon=True)
+    retiring.start()
+    assert locked.wait(2)
+    try:
+        out = tmp_path / "retire.wav"
+        assert cli.main(["say", "--out", str(out), "After retire."]) == 0
+        assert len(rendered) == 1
+    finally:
+        retiring.join(2)
 
 
 def test_say_normal_speech_plays_via_daemon(sent):
