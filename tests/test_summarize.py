@@ -357,14 +357,28 @@ def test_ollama_gets_keep_alive_as_seconds(value, sent):
     assert ollama_keep_alive(value) == sent
 
 
-@pytest.mark.parametrize(("setting", "sent"), [("0", 0), ("10m", 600)])
-def test_keep_alive_reaches_both_requests(slow_ollama, setting, sent):
+@pytest.mark.parametrize(
+    ("setting", "warm_sent", "chat_sent"),
+    [("0", 300, 0), ("10m", 600, 600)],
+)
+def test_keep_alive_reaches_both_requests(slow_ollama, setting, warm_sent, chat_sent):
     SlowOllama.load_seconds = 0.0
     client = OllamaClient("m", slow_ollama, keep_alive=setting)
     assert client.generate("p", "s") == "I fixed the parser."
     assert SlowOllama.requests == ["/api/generate", "/api/chat"]
-    assert [b["keep_alive"] for b in SlowOllama.bodies] == [sent, sent]
-    assert SlowOllama.bodies[1]["keep_alive"] == sent
+    assert [b["keep_alive"] for b in SlowOllama.bodies] == [warm_sent, chat_sent]
+    assert SlowOllama.bodies[0]["keep_alive"] != 0
+    assert SlowOllama.bodies[1]["keep_alive"] == chat_sent
+
+
+def test_warm_and_unload_with_keep_alive_zero(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    client = OllamaClient("m", slow_ollama, keep_alive="0")
+    client.warm()
+    client.unload()
+    assert SlowOllama.requests == ["/api/generate", "/api/generate"]
+    assert SlowOllama.bodies[0]["keep_alive"] > 0
+    assert SlowOllama.bodies[1]["keep_alive"] == 0
 
 
 def test_spoken_reports_the_path_the_reply_took():

@@ -52,6 +52,9 @@ EXAMPLES = (
 # Ollama turns seconds into a Go duration, which overflows to negative (unload now) past
 # about 9.2e9 s; anything that long means "keep it loaded", which is -1.
 MAX_KEEP_ALIVE_SECONDS = 9e9
+# An empty /api/generate with keep_alive=0 unloads immediately in Ollama; when keep_alive is 0,
+# warm-up loads with Ollama's 5 m default so /api/chat can unload right after the reply.
+WARM_DEFAULT_KEEP_ALIVE = 300
 
 
 def ollama_keep_alive(value: str) -> float:
@@ -179,7 +182,8 @@ class OllamaClient:
 
     def warm(self) -> None:
         """Load the model now (an empty generate) so the next reply skips the cold load."""
-        self._load(ollama_keep_alive(self.keep_alive))
+        keep_alive = ollama_keep_alive(self.keep_alive)
+        self._load(WARM_DEFAULT_KEEP_ALIVE if keep_alive == 0 else keep_alive)
 
     def unload(self) -> None:
         """Hand the model's VRAM back now instead of when `keep_alive` runs out."""
