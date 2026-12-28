@@ -76,7 +76,7 @@ every setting had a variable; put those in the file instead.
 | `~/.config/keryx/config.json` | The settings you changed |
 | `~/.config/keryx/pronounce.json` | Pronunciations |
 | `~/.local/state/keryx/log/daemon.log` | The daemon's log, one JSON object per line (`ts`, `level`, `event`, `message` and what the event is about), readable only by you; five older files of about 1 MB each are kept |
-| `~/.local/state/keryx/log/daemon.stderr` | What a dying daemon wrote to stderr (an import error, a native abort); the one before it is `daemon.stderr.1` |
+| `~/.local/state/keryx/log/daemon.stderr` | What a dying daemon wrote to stderr (an import error, a native abort); the last one that was not empty is kept as `daemon.stderr.1` |
 | `~/.cache/keryx/voices.json` | Which voice each repo was given |
 | `~/.cache/keryx/venv-<version>-<checksum>` | One venv per plugin version and checkout |
 | `<audio_dir>` | Spoken WAVs, rotating through 8 slots (in `config-<mark>` inside it with another `XDG_CONFIG_HOME`); deleted when the daemon exits, and after a crash or a PC shutdown when it next starts. In a folder reached through a link they stay |
