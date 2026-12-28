@@ -879,6 +879,57 @@ def test_say_out_falls_back_when_cache_dir_has_no_access(monkeypatch, tmp_path):
         no_access.chmod(0o700)
 
 
+def test_say_out_falls_back_when_daemon_reports_unknown_op(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        client, "send", lambda *a, **k: {"ok": False, "error": "unknown op 'render'"}
+    )
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "unknown-op.wav"
+    assert cli.main(["say", "--out", str(out), "Older daemon."]) == 0
+    assert len(rendered) == 1
+
+
+def test_say_out_falls_back_on_enametoolong(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        client,
+        "send",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(errno.ENAMETOOLONG, "File name too long")),
+    )
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "enametoolong.wav"
+    assert cli.main(["say", "--out", str(out), "Name too long."]) == 0
+    assert len(rendered) == 1
+
 
 def test_say_normal_speech_plays_via_daemon(sent):
     assert cli.main(["say", "Hello", "world"]) == 0
