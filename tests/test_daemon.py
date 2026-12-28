@@ -561,6 +561,7 @@ def test_what_is_said_stays_out_of_the_log_whatever_a_session_asks_kokoro_to_log
 
 
 def test_a_spawned_daemon_keeps_what_it_writes_to_stderr_in_a_private_file(tmp_path, monkeypatch):
+    import os
     import stat
     import subprocess
 
@@ -575,8 +576,12 @@ def test_a_spawned_daemon_keeps_what_it_writes_to_stderr_in_a_private_file(tmp_p
     assert err.read_text() == "" and stat.S_IMODE(err.stat().st_mode) == 0o600
     # The last daemon's words are kept beside it, not overwritten.
     assert (err.parent / "daemon.stderr.1").read_text() == "from the last daemon\n"
-    # A second spawn before anything is written to stderr keeps that backup intact.
-    client.spawn()
+    # A second spawn before anything is written to stderr keeps that backup intact and starts a
+    # new file rather than reusing the old open inode.
+    with err.open("rb") as held:
+        first_ino = os.fstat(held.fileno()).st_ino
+        client.spawn()
+        assert err.stat().st_ino != first_ino
     assert (err.parent / "daemon.stderr.1").read_text() == "from the last daemon\n"
 
 
