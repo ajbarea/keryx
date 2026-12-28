@@ -659,6 +659,79 @@ def test_replacing_a_slow_closing_daemon_keeps_its_last_stderr(tmp_path, monkeyp
             t.join(2)
 
 
+def test_send_or_spawn_waits_for_held_lock_before_spawning(tmp_path, monkeypatch):
+    import fcntl
+    import json
+    import socket
+    import subprocess
+
+    from keryx.config import socket_path
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    lock_path = client.daemon_lock()
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    locked = threading.Event()
+
+    def hold_lock():
+        with lock_path.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            locked.set()
+            time.sleep(0.5)
+
+    holder = threading.Thread(target=hold_lock, daemon=True)
+    holder.start()
+    assert locked.wait(2)
+
+    spawns = []
+    server_threads = []
+    stop_server = threading.Event()
+
+    def serve_once():
+        sock = socket_path()
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock))
+        srv.listen(4)
+        srv.settimeout(0.1)
+        try:
+            while not stop_server.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except TimeoutError:
+                    continue
+                with conn:
+                    client.read_all(conn)
+                    conn.sendall((json.dumps({"ok": True}) + "\n").encode())
+                    return
+        finally:
+            srv.close()
+
+    class Proc:
+        def __init__(self, status):
+            self._status = status
+
+        def poll(self):
+            return self._status
+
+    def fake_popen(cmd, **kw):
+        spawns.append(cmd)
+        if client.lock_held():
+            return Proc(client.LOCK_BUSY_EXIT)
+        t = threading.Thread(target=serve_once, daemon=True)
+        t.start()
+        server_threads.append(t)
+        return Proc(None)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    try:
+        assert client.send_or_spawn({"op": "warm"}, wait=5.0) == {"ok": True}
+        assert len(spawns) == 1
+    finally:
+        stop_server.set()
+        holder.join(5)
+        for t in server_threads:
+            t.join(2)
+
+
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_a_thread_that_dies_is_logged(tmp_path, monkeypatch, clean_logging):
     import threading

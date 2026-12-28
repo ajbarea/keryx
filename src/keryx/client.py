@@ -238,6 +238,6 @@ def replace_daemon(request: dict, reply: dict, sock_path: Path | None = None) ->
         with contextlib.suppress(OSError):
             send({"op": "quit"}, sock_path)
     deadline = time.monotonic() + RETIRE_WAIT_SECONDS
-    while (sock_path.exists() or lock_held(sock_path)) and time.monotonic() < deadline:
+    while sock_path.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     return send_or_spawn(request)
