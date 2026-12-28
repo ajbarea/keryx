@@ -24,6 +24,7 @@ from keryx.summarize import (
     ROOM_TOKENS,
     SPOKEN_MAX_CHARS,
     SYSTEM_PROMPT,
+    UNLOAD_TIMEOUT,
     ContextOverflow,
     OllamaClient,
     _framed,
@@ -357,14 +358,123 @@ def test_ollama_gets_keep_alive_as_seconds(value, sent):
     assert ollama_keep_alive(value) == sent
 
 
-@pytest.mark.parametrize(("setting", "sent"), [("0", 0), ("10m", 600)])
-def test_keep_alive_reaches_both_requests(slow_ollama, setting, sent):
+@pytest.mark.parametrize(
+    ("setting", "warm_sent", "chat_sent"),
+    [("0", 300, 0), ("10m", 600, 600)],
+)
+def test_keep_alive_reaches_both_requests(slow_ollama, setting, warm_sent, chat_sent):
     SlowOllama.load_seconds = 0.0
     client = OllamaClient("m", slow_ollama, keep_alive=setting)
     assert client.generate("p", "s") == "I fixed the parser."
     assert SlowOllama.requests == ["/api/generate", "/api/chat"]
-    assert [b["keep_alive"] for b in SlowOllama.bodies] == [sent, sent]
-    assert SlowOllama.bodies[1]["keep_alive"] == sent
+    assert [b["keep_alive"] for b in SlowOllama.bodies] == [warm_sent, chat_sent]
+    assert SlowOllama.bodies[0]["keep_alive"] != 0
+    assert SlowOllama.bodies[1]["keep_alive"] == chat_sent
+
+
+def test_warm_with_keep_alive_zero_does_not_load(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    client = OllamaClient("m", slow_ollama, keep_alive="0")
+    client.warm()
+    assert SlowOllama.requests == []
+
+
+def test_unload_sends_keep_alive_zero(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    OllamaClient("m", slow_ollama, keep_alive="5m").unload()
+    assert SlowOllama.requests == ["/api/generate"]
+    assert SlowOllama.bodies[0]["keep_alive"] == 0
+
+
+def test_generate_with_keep_alive_zero_loads_under_load_timeout_then_unloads(slow_ollama):
+    SlowOllama.load_seconds = 1.0
+    SlowOllama.chat_seconds = 0.0
+    client = OllamaClient("m", slow_ollama, timeout=0.3, load_timeout=5.0, keep_alive="0")
+    assert client.generate("p", "s") == "I fixed the parser."
+    assert SlowOllama.requests == ["/api/generate", "/api/chat"]
+    assert SlowOllama.bodies[0]["keep_alive"] > 0
+    assert SlowOllama.bodies[1]["keep_alive"] == 0
+
+
+def test_generate_with_keep_alive_zero_unloads_when_chat_times_out_after_load(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    SlowOllama.chat_seconds = 1.0
+    client = OllamaClient("m", slow_ollama, timeout=0.2, load_timeout=5.0, keep_alive="0")
+    with pytest.raises(TimeoutError):
+        client.generate("p", "s")
+    assert SlowOllama.requests == ["/api/generate", "/api/chat", "/api/generate"]
+    assert SlowOllama.bodies[0]["keep_alive"] > 0
+    assert SlowOllama.bodies[2]["keep_alive"] == 0
+
+
+def test_generate_with_keep_alive_zero_unloads_when_chat_errors_after_load(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    SlowOllama.errors = [(500, '{"error":"boom"}')]
+    client = OllamaClient("m", slow_ollama, keep_alive="0")
+    with pytest.raises(urllib.error.HTTPError):
+        client.generate("p", "s")
+    assert SlowOllama.requests == ["/api/generate", "/api/chat", "/api/generate"]
+    assert SlowOllama.bodies[2]["keep_alive"] == 0
+
+
+def test_generate_with_keep_alive_zero_does_not_unload_when_load_fails(slow_ollama):
+    SlowOllama.load_seconds = 1.0
+    client = OllamaClient("m", slow_ollama, timeout=0.2, load_timeout=0.2, keep_alive="0")
+    with pytest.raises(TimeoutError):
+        client.generate("p", "s")
+    assert SlowOllama.requests == ["/api/generate"]
+
+
+def test_generate_with_keep_alive_zero_bounds_unload_when_server_hangs_after_load():
+    stop = threading.Event()
+    calls: list[str] = []
+
+    class HangingOllama(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            calls.append(self.path)
+            if len(calls) == 1:
+                data = json.dumps({"done": True}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            stop.wait(15.0)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = QuietServer(("127.0.0.1", 0), HangingOllama)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        client = OllamaClient(
+            "m",
+            f"http://127.0.0.1:{server.server_address[1]}",
+            timeout=0.2,
+            load_timeout=10.0,
+            keep_alive="0",
+        )
+        t0 = time.monotonic()
+        line, path = spoken(LONG, client)
+        elapsed = time.monotonic() - t0
+    finally:
+        stop.set()
+        server.shutdown()
+        server.server_close()
+    assert calls == ["/api/generate", "/api/chat", "/api/generate"]
+    assert path == "fallback"
+    assert line.startswith("I changed the parser.")
+    assert elapsed < client.timeout + UNLOAD_TIMEOUT + 1.0
+
+
+def test_generate_with_positive_keep_alive_does_not_unload_on_chat_error(slow_ollama):
+    SlowOllama.load_seconds = 0.0
+    SlowOllama.errors = [(500, '{"error":"boom"}')]
+    client = OllamaClient("m", slow_ollama, keep_alive="5m")
+    with pytest.raises(urllib.error.HTTPError):
+        client.generate("p", "s")
+    assert SlowOllama.requests == ["/api/generate", "/api/chat"]
 
 
 def test_spoken_reports_the_path_the_reply_took():

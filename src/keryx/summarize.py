@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import math
@@ -52,6 +53,9 @@ EXAMPLES = (
 # Ollama turns seconds into a Go duration, which overflows to negative (unload now) past
 # about 9.2e9 s; anything that long means "keep it loaded", which is -1.
 MAX_KEEP_ALIVE_SECONDS = 9e9
+# An empty /api/generate with keep_alive=0 unloads immediately in Ollama; when keep_alive is 0,
+# generate() loads with this positive window first so /api/chat can unload right after the reply.
+WARM_DEFAULT_KEEP_ALIVE = 300
 
 
 def ollama_keep_alive(value: str) -> float:
@@ -69,6 +73,9 @@ def ollama_keep_alive(value: str) -> float:
 # 4-14 s with the model file in the page cache, 44 s read from disk (2026-10-02).
 LOAD_TIMEOUT = 120.0
 GENERATE_TIMEOUT = 30.0
+# Best-effort unload after a failed chat when keep_alive is 0: bound it to a few seconds so a
+# stalled Ollama cannot hold up the spoken fallback for the full LOAD_TIMEOUT.
+UNLOAD_TIMEOUT = 3.0
 
 # Replies this short are spoken as-is; anything longer goes through the model.
 DIRECT_MAX_CHARS = 200
@@ -140,8 +147,9 @@ class OllamaClient:
 
     def generate(self, prompt: str, system: str) -> str:
         self.last_prompt_tokens = None
+        keep_alive = ollama_keep_alive(self.keep_alive)
         # Load first under the long timeout; `timeout` then bounds generation alone.
-        self.warm()
+        self._load(WARM_DEFAULT_KEEP_ALIVE if keep_alive == 0 else keep_alive)
         messages = [{"role": "system", "content": system}]
         for message, spoken in EXAMPLES:
             messages.append({"role": "user", "content": _framed(message)})
@@ -152,7 +160,7 @@ class OllamaClient:
             "messages": messages,
             "stream": False,
             "think": False,
-            "keep_alive": ollama_keep_alive(self.keep_alive),
+            "keep_alive": keep_alive,
             "truncate": False,
             "options": {"temperature": 0.2, "num_predict": NUM_PREDICT, "num_ctx": NUM_CTX},
         }
@@ -162,16 +170,23 @@ class OllamaClient:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with DIRECT.open(req, timeout=self.timeout) as resp:
-                data = json.load(resp)
-        except urllib.error.HTTPError as exc:
-            # 400 on 0.35.0; any status whose body names an overflow counts, in case one relays it.
-            with exc:
-                overflow = _overflow(exc.read().decode("utf-8", "replace"))
-            if overflow is None:
-                raise
-            self.last_prompt_tokens = overflow.prompt_tokens
-            raise overflow from exc
+            try:
+                with DIRECT.open(req, timeout=self.timeout) as resp:
+                    data = json.load(resp)
+            except urllib.error.HTTPError as exc:
+                # 400 on 0.35.0; any status whose body names an overflow counts, in case one
+                # relays it.
+                with exc:
+                    overflow = _overflow(exc.read().decode("utf-8", "replace"))
+                if overflow is None:
+                    raise
+                self.last_prompt_tokens = overflow.prompt_tokens
+                raise overflow from exc
+        except Exception:
+            if keep_alive == 0:
+                with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
+                    self.unload(timeout=min(self.load_timeout, UNLOAD_TIMEOUT))
+            raise
         count = data.get("prompt_eval_count")
         if isinstance(count, int) and not isinstance(count, bool):
             self.last_prompt_tokens = count
@@ -179,13 +194,16 @@ class OllamaClient:
 
     def warm(self) -> None:
         """Load the model now (an empty generate) so the next reply skips the cold load."""
-        self._load(ollama_keep_alive(self.keep_alive))
+        keep_alive = ollama_keep_alive(self.keep_alive)
+        if keep_alive == 0:
+            return
+        self._load(keep_alive)
 
-    def unload(self) -> None:
+    def unload(self, timeout: float | None = None) -> None:
         """Hand the model's VRAM back now instead of when `keep_alive` runs out."""
-        self._load(0)
+        self._load(0, timeout=timeout)
 
-    def _load(self, keep_alive: float) -> None:
+    def _load(self, keep_alive: float, timeout: float | None = None) -> None:
         body = {
             "model": self.model,
             "keep_alive": keep_alive,
@@ -196,7 +214,7 @@ class OllamaClient:
             data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json"},
         )
-        with DIRECT.open(req, timeout=self.load_timeout) as resp:
+        with DIRECT.open(req, timeout=self.load_timeout if timeout is None else timeout) as resp:
             resp.read()
 
 

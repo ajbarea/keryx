@@ -78,8 +78,9 @@ reliably. A fresh `powershell.exe` costs 309 to 444 ms, so one process stays ope
 
 Ollama aborts a model load when its client hangs up. The summarizer therefore loads the model
 first under a 120 second timeout, then generates under 30 seconds. The model stays loaded for
-`keep_alive` (5 minutes by default) after its last use. `SessionStart` and each prompt preload it, so the load happens
-while you type and while Claude works.
+`keep_alive` (5 minutes by default) after its last use. Unless `keep_alive` is `0` (which skips
+preload and unloads after each summary), `SessionStart` and each prompt preload it, so the load
+happens while you type and while Claude works.
 
 ## Why "keryx"
 

@@ -575,6 +575,166 @@ def test_a_spawned_daemon_keeps_what_it_writes_to_stderr_in_a_private_file(tmp_p
     assert err.read_text() == "" and stat.S_IMODE(err.stat().st_mode) == 0o600
     # The last daemon's words are kept beside it, not overwritten.
     assert (err.parent / "daemon.stderr.1").read_text() == "from the last daemon\n"
+    # A second spawn before anything is written to stderr keeps that backup intact and leaves
+    # the empty file in place so a retiring daemon writing on exit does not hit an unlinked one.
+    with err.open("a") as old_stderr:
+        client.spawn()
+        old_stderr.write("late crash from retiring daemon\n")
+        old_stderr.flush()
+    assert err.read_text() == "late crash from retiring daemon\n"
+    assert (err.parent / "daemon.stderr.1").read_text() == "from the last daemon\n"
+
+
+def test_replacing_a_slow_closing_daemon_keeps_its_last_stderr(tmp_path, monkeypatch):
+    import fcntl
+    import json
+    import socket
+    import subprocess
+
+    from keryx.config import log_dir, socket_path
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    err = log_dir() / "daemon.stderr"
+    err.parent.mkdir(parents=True)
+    err.write_text("last error before closing\n")
+
+    lock_path = client.daemon_lock()
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    locked = threading.Event()
+
+    def hold_lock():
+        with lock_path.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            locked.set()
+            time.sleep(3.0)
+
+    holder = threading.Thread(target=hold_lock, daemon=True)
+    holder.start()
+    assert locked.wait(2)
+
+    spawns = []
+    server_threads = []
+    stop_server = threading.Event()
+
+    def serve_once():
+        sock = socket_path()
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock))
+        srv.listen(4)
+        srv.settimeout(0.1)
+        try:
+            while not stop_server.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except TimeoutError:
+                    continue
+                with conn:
+                    client.read_all(conn)
+                    conn.sendall((json.dumps({"ok": True}) + "\n").encode())
+                    return
+        finally:
+            srv.close()
+
+    class Proc:
+        def __init__(self, status):
+            self._status = status
+
+        def poll(self):
+            return self._status
+
+    def fake_popen(cmd, **kw):
+        spawns.append(cmd)
+        if client.lock_held():
+            return Proc(client.LOCK_BUSY_EXIT)
+        t = threading.Thread(target=serve_once, daemon=True)
+        t.start()
+        server_threads.append(t)
+        return Proc(None)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    try:
+        reply = client.replace_daemon({"op": "warm", "version": "v"}, {"ok": True, "quit": True})
+        assert reply == {"ok": True}
+        assert len(spawns) == 1
+        assert (err.parent / "daemon.stderr.1").read_text() == "last error before closing\n"
+    finally:
+        stop_server.set()
+        holder.join(5)
+        for t in server_threads:
+            t.join(2)
+
+
+def test_send_or_spawn_waits_for_held_lock_before_spawning(tmp_path, monkeypatch):
+    import fcntl
+    import json
+    import socket
+    import subprocess
+
+    from keryx.config import socket_path
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    lock_path = client.daemon_lock()
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    locked = threading.Event()
+
+    def hold_lock():
+        with lock_path.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            locked.set()
+            time.sleep(0.5)
+
+    holder = threading.Thread(target=hold_lock, daemon=True)
+    holder.start()
+    assert locked.wait(2)
+
+    spawns = []
+    server_threads = []
+    stop_server = threading.Event()
+
+    def serve_once():
+        sock = socket_path()
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock))
+        srv.listen(4)
+        srv.settimeout(0.1)
+        try:
+            while not stop_server.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except TimeoutError:
+                    continue
+                with conn:
+                    client.read_all(conn)
+                    conn.sendall((json.dumps({"ok": True}) + "\n").encode())
+                    return
+        finally:
+            srv.close()
+
+    class Proc:
+        def __init__(self, status):
+            self._status = status
+
+        def poll(self):
+            return self._status
+
+    def fake_popen(cmd, **kw):
+        spawns.append(cmd)
+        if client.lock_held():
+            return Proc(client.LOCK_BUSY_EXIT)
+        t = threading.Thread(target=serve_once, daemon=True)
+        t.start()
+        server_threads.append(t)
+        return Proc(None)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    try:
+        assert client.send_or_spawn({"op": "warm"}, wait=5.0) == {"ok": True}
+        assert len(spawns) == 1
+    finally:
+        stop_server.set()
+        holder.join(5)
+        for t in server_threads:
+            t.join(2)
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
@@ -788,6 +948,36 @@ def test_build_speaker_hands_keep_alive_to_the_summarizer(tmp_path, monkeypatch)
     )
     speaker.close()
     assert seen["keep_alive"] == "90s"
+
+
+def test_build_speaker_with_keep_alive_zero_skips_prompt_warm_up(tmp_path, monkeypatch):
+    from keryx import daemon
+
+    warmed = []
+
+    class Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        def warm(self):
+            warmed.append(True)
+
+    for name, fake in {
+        "OllamaClient": Client,
+        "Speaker": lambda *a: None,
+        "WindowsPlayer": lambda **kw: None,
+        "KokoroVoice": lambda *a: type(
+            "V", (), {"voice": type("N", (), {"names": ["x"]}), "has": lambda self, n: True}
+        )(),
+    }.items():
+        monkeypatch.setattr(daemon, name, fake)
+    _speaker, _player, warm = daemon.build_speaker(
+        Config(keep_alive="0", distinct_voices=False, audio_dir=str(tmp_path / "audio"))
+    )
+    assert warm is None
+    handle({"op": "stop", "warm": True}, FakeSpeaker(), warm)
+    handle({"op": "warm"}, FakeSpeaker(), warm)
+    assert warmed == []
 
 
 def test_ping_carries_the_last_reply_path_when_a_status_is_given():

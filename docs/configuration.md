@@ -44,7 +44,7 @@ one, with speech off unless the command is `keryx on`.
 | `volume` | `100` | Speech volume (`0` to `100`, applied on a -40 dB to 0 dB curve after loudness normalization; `0` mutes). Read as each sentence is synthesized, so a change reaches the speech within the few sentences already queued. In the file, out-of-range numbers clamp to `0` or `100` and a float rounds. Set it with `keryx volume` |
 | `model` | `gemma3:4b` | Ollama model that shortens replies; empty to speak the opening sentences instead. A cloud model (its tag is `cloud` or ends in `-cloud`) [runs on Ollama's servers](https://docs.ollama.com/cloud), so the replies it shortens are sent there; `keryx status` says so |
 | `ollama_host` | `http://localhost:11434` | Ollama server, which receives the replies it shortens. The daemon reads it when it starts |
-| `keep_alive` | `5m` | How long Ollama keeps the summarizer loaded after a reply or a warm-up: a Go duration such as `90s` or `10m`, or seconds. `0` unloads after every reply, the lightest setting; the next reply then waits about 5 s for the model to load. Anything else falls back to `5m` with a warning |
+| `keep_alive` | `5m` | How long Ollama keeps the summarizer loaded after a reply or a warm-up: a Go duration such as `90s` or `10m`, or seconds. `0` skips warm-up and unloads after every summary, the lightest setting; each reply that needs a summary then waits for the model to load (about 5 s when cached, longer from disk). Anything else falls back to `5m` with a warning |
 | `min_free_ram_mb` | `2048` | With the summarizer not loaded and less RAM than this available (MiB, `MemAvailable`), a long reply's opening is spoken instead of loading the model. `0` turns the check off. The default is the model's 1.22 GB peak RSS plus earlyoom's 0.5 GB floor, rounded up |
 | `min_free_vram_mb` | `4096` | The same for free GPU memory (MiB), read with `nvidia-smi`; no GPU means no check. `0` turns it off. The default is the 3.8 GB loading `gemma3:4b` took, plus margin |
 | `duck_apps` | `["Spotify"]` | Windows process names turned down while keryx speaks; `[]` for none |
@@ -76,7 +76,7 @@ every setting had a variable; put those in the file instead.
 | `~/.config/keryx/config.json` | The settings you changed |
 | `~/.config/keryx/pronounce.json` | Pronunciations |
 | `~/.local/state/keryx/log/daemon.log` | The daemon's log, one JSON object per line (`ts`, `level`, `event`, `message` and what the event is about), readable only by you; five older files of about 1 MB each are kept |
-| `~/.local/state/keryx/log/daemon.stderr` | What a dying daemon wrote to stderr (an import error, a native abort); the one before it is `daemon.stderr.1` |
+| `~/.local/state/keryx/log/daemon.stderr` | What a dying daemon wrote to stderr (an import error, a native abort); the last one that was not empty is kept as `daemon.stderr.1` |
 | `~/.cache/keryx/voices.json` | Which voice each repo was given |
 | `~/.cache/keryx/venv-<version>-<checksum>` | One venv per plugin version and checkout |
 | `<audio_dir>` | Spoken WAVs, rotating through 8 slots (in `config-<mark>` inside it with another `XDG_CONFIG_HOME`); deleted when the daemon exits, and after a crash or a PC shutdown when it next starts. In a folder reached through a link they stay |

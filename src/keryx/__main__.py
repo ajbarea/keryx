@@ -19,6 +19,7 @@ keryx daemon           run the speech daemon in the foreground
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -515,17 +516,58 @@ def main(argv: list[str] | None = None) -> int:
             voice_label = voice_spec.label() if voice_spec else None
 
             # Try daemon first if running to reuse its loaded model
-            try:
-                reply = client.send(
-                    {"op": "render", "text": text, "path": str(out_path), "voice": voice_label}
-                )
-                if reply.get("ok"):
-                    return 0
-                if not str(reply.get("error", "")).startswith("unknown op"):
-                    print(f"keryx say: {reply.get('error')}", file=sys.stderr)
+            request = {
+                "op": "render",
+                "text": text,
+                "path": str(out_path),
+                "voice": voice_label,
+            }
+            deadline = time.monotonic() + client.RENDER_WAIT_SECONDS
+            while True:
+                remaining = deadline - time.monotonic()
+                try:
+                    reply = client.send(request, timeout=max(0.01, remaining))
+                except (
+                    FileNotFoundError,
+                    ConnectionRefusedError,
+                    ConnectionResetError,
+                    BlockingIOError,
+                ):
+                    if not client.lock_held():
+                        break
+                    if time.monotonic() >= deadline:
+                        print(
+                            "keryx say: the daemon is busy and did not answer in time",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+                except TimeoutError:
+                    print(
+                        "keryx say: the daemon did not finish rendering; "
+                        f"it may still write {out_path} later",
+                        file=sys.stderr,
+                    )
                     return 1
-            except (OSError, ValueError):
-                pass
+                except (OSError, ValueError) as exc:
+                    if isinstance(exc, OSError) and (
+                        exc.errno in (errno.ENAMETOOLONG, errno.ENOTDIR, errno.EACCES)
+                        or "AF_UNIX path too long" in str(exc)
+                    ):
+                        break
+                    print(
+                        f"keryx say: the daemon did not finish rendering ({exc})",
+                        file=sys.stderr,
+                    )
+                    return 1
+                else:
+                    if reply.get("ok"):
+                        return 0
+                    if not str(reply.get("error", "")).startswith("unknown op"):
+                        msg = reply.get("error") or "the daemon closed without replying"
+                        print(f"keryx say: {msg}", file=sys.stderr)
+                        return 1
+                    break
 
             # In-process synthesis (daemon-free fallback)
             try:

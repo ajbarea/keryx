@@ -40,16 +40,18 @@ def spawn() -> subprocess.Popen:
     """Start a detached daemon that outlives the hook process.
 
     It logs to `daemon.log` itself. What only a dying process writes to stderr (an import
-    error, a native abort) goes to `daemon.stderr`, private and new with each daemon. The
-    previous one moves to `daemon.stderr.1`, where a retiring daemon keeps writing its last
-    words instead of having them overwritten.
+    error, a native abort) goes to `daemon.stderr`, private to you. A non-empty `daemon.stderr`
+    moves to `daemon.stderr.1` so a fresh file opens and a retiring daemon keeps writing its
+    last words there; an empty one stays in place for append so any late output on exit still
+    lands in `daemon.stderr`.
     """
     # Only the newest: the rotation below would replace a moved `.1` at once, so the old one
     # stays in the cache folder.
     move_old_logs(("daemon.stderr",))
     err = log_dir() / f"daemon{own_mark()}.stderr"
     with contextlib.suppress(OSError):
-        os.replace(err, err.with_name(f"{err.name}.1"))
+        if err.stat().st_size > 0:
+            os.replace(err, err.with_name(f"{err.name}.1"))
     try:
         fd = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     except OSError:  # no log is no reason for silence; `keryx status` names it
@@ -83,6 +85,10 @@ RETIRE_WAIT_SECONDS = 10.0
 # takes to end: 5 s for a client that stalls, then up to 17 s to close.
 OFF_WAIT_SECONDS = 30.0
 
+# Rendering a multi-sentence reply on a CPU without a GPU (or behind another sentence) takes
+# more than the 5 s control-op timeout.
+RENDER_WAIT_SECONDS = 120.0
+
 # A first run downloads ~350 MB of model files before the socket binds; hooks are async,
 # so waiting costs the session nothing.
 SPAWN_WAIT_SECONDS = 900.0
@@ -101,19 +107,23 @@ def send_or_spawn(request: dict, wait: float = SPAWN_WAIT_SECONDS) -> dict:
         try:
             return send(request)
         except (FileNotFoundError, ConnectionRefusedError):
-            daemon = spawn()
+            pass
         deadline = time.monotonic() + wait
+        daemon = None
         while True:
+            if daemon is None and not lock_held():
+                daemon = spawn()
             try:
                 return send(request)
             except (FileNotFoundError, ConnectionRefusedError):
                 if time.monotonic() > deadline:
                     raise
-                status = daemon.poll()
-                if status == LOCK_BUSY_EXIT:
-                    daemon = spawn()  # a retiring daemon still held the lock; try again
-                elif status is not None:
-                    raise  # exited for good (turned off, or failed to start)
+                if daemon is not None:
+                    status = daemon.poll()
+                    if status == LOCK_BUSY_EXIT:
+                        daemon = None  # a retiring daemon still held the lock; try again
+                    elif status is not None:
+                        raise  # exited for good (turned off, or failed to start)
                 time.sleep(0.2)
 
 
@@ -151,6 +161,18 @@ def ended(sock_path: Path | None = None) -> bool:
     except FileNotFoundError:
         return True
     except OSError:  # held, or not ours to read
+        return False
+
+
+def lock_held(sock_path: Path | None = None) -> bool:
+    """Whether a daemon currently holds its lock."""
+    try:
+        with open(daemon_lock(sock_path)) as fh:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return False
+    except BlockingIOError:
+        return True
+    except OSError:
         return False
 
 

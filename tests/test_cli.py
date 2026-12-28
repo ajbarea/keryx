@@ -1,3 +1,4 @@
+import errno
 import io
 import json
 import subprocess
@@ -160,6 +161,55 @@ def test_a_daemon_that_lost_the_lock_to_a_retiring_one_is_spawned_again(monkeypa
     monkeypatch.setattr(client, "spawn", spawn)
     assert client.send_or_spawn({"op": "warm"}, wait=30) == {"ok": True}
     assert len(spawned) == 2
+
+
+def test_send_or_spawn_spawns_when_lock_file_is_unreadable(monkeypatch):
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("123:0")
+    lock.chmod(0o000)
+    spawned = []
+
+    def send(req, *a, **k):
+        if not spawned:
+            raise FileNotFoundError
+        return {"ok": True}
+
+    monkeypatch.setattr(client, "send", send)
+    monkeypatch.setattr(client, "spawn", lambda: spawned.append(1) or ExitedDaemon(None))
+    try:
+        assert client.send_or_spawn({"op": "warm"}, wait=0.5) == {"ok": True}
+        assert len(spawned) == 1
+    finally:
+        lock.chmod(0o600)
+
+
+def test_send_or_spawn_spawns_when_filesystem_lacks_flock(monkeypatch):
+    import errno
+    import fcntl
+
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("123:0")
+    real_flock = fcntl.flock
+
+    def flock(fh, op):
+        if op & fcntl.LOCK_NB:
+            raise OSError(errno.ENOLCK, "no locks available")
+        return real_flock(fh, op)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    spawned = []
+
+    def send(req, *a, **k):
+        if not spawned:
+            raise FileNotFoundError
+        return {"ok": True}
+
+    monkeypatch.setattr(client, "send", send)
+    monkeypatch.setattr(client, "spawn", lambda: spawned.append(1) or ExitedDaemon(None))
+    assert client.send_or_spawn({"op": "warm"}, wait=0.5) == {"ok": True}
+    assert len(spawned) == 1
 
 
 @pytest.mark.parametrize(
@@ -440,6 +490,445 @@ def test_say_out_works_when_keryx_is_off(monkeypatch, tmp_path):
     out = tmp_path / "out.wav"
     assert cli.main(["say", "--out", str(out), "Hello while off."]) == 0
     assert len(calls) == 1
+
+
+def _stand_in_daemon(sock_path: Path, delay: float, reply: dict, stop_event):
+    import socket
+    import threading
+
+    sock_path.parent.mkdir(parents=True, exist_ok=True)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(sock_path))
+    server.listen(4)
+    server.settimeout(0.1)
+
+    def serve():
+        try:
+            while not stop_event.is_set():
+                try:
+                    conn, _ = server.accept()
+                except TimeoutError:
+                    continue
+                with conn:
+                    client.read_all(conn)
+                    if not stop_event.wait(delay):
+                        conn.sendall((json.dumps(reply) + "\n").encode())
+        finally:
+            server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_say_out_waits_for_a_slow_daemon_without_loading_a_second_model(monkeypatch, tmp_path):
+    import threading
+
+    from keryx.config import socket_path
+
+    loaded = []
+
+    def fail_second_model(*a, **k):
+        loaded.append(True)
+        raise AssertionError("a second voice model was loaded")
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", fail_second_model)
+    stop = threading.Event()
+    thread = _stand_in_daemon(socket_path(), 5.5, {"ok": True, "seconds": 5.5}, stop)
+    try:
+        out = tmp_path / "slow.wav"
+        assert cli.main(["say", "--out", str(out), "Several slow sentences."]) == 0
+        assert not loaded
+        assert client.RENDER_WAIT_SECONDS >= 60
+    finally:
+        stop.set()
+        thread.join(2)
+
+
+def test_say_out_reports_busy_daemon_instead_of_loading_a_second_model(
+    monkeypatch, tmp_path, capsys
+):
+    import threading
+
+    from keryx.config import socket_path
+
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 0.3)
+    loaded = []
+
+    def fail_second_model(*a, **k):
+        loaded.append(True)
+        raise AssertionError("a second voice model was loaded")
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", fail_second_model)
+    stop = threading.Event()
+    thread = _stand_in_daemon(socket_path(), 2.0, {"ok": True, "seconds": 2.0}, stop)
+    try:
+        out = tmp_path / "busy.wav"
+        assert cli.main(["say", "--out", str(out), "Blocked."]) == 1
+        assert not loaded
+        err = capsys.readouterr().err
+        assert "daemon" in err and ("finish" in err or "busy" in err or "timed out" in err)
+        assert f"it may still write {out.resolve()} later" in err
+    finally:
+        stop.set()
+        thread.join(2)
+
+
+def test_say_out_falls_back_when_socket_path_is_too_long(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / ("c" * 120)))
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "long-sock.wav"
+    assert cli.main(["say", "--out", str(out), "Long socket path."]) == 0
+    assert len(rendered) == 1
+
+
+def test_say_out_refuses_second_model_while_daemon_holds_lock_without_socket(
+    monkeypatch, tmp_path, capsys
+):
+    import fcntl
+
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 0.3)
+    loaded = []
+
+    def fail_second_model(*a, **k):
+        loaded.append(True)
+        raise AssertionError("a second voice model was loaded")
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", fail_second_model)
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        out = tmp_path / "starting.wav"
+        assert cli.main(["say", "--out", str(out), "Starting."]) == 1
+    assert not loaded
+    err = capsys.readouterr().err
+    assert "daemon" in err and "[Errno" not in err and "No such file" not in err
+
+
+def test_say_out_waits_for_starting_daemon_then_renders_via_socket(monkeypatch, tmp_path):
+    import fcntl
+    import threading
+    import time
+
+    from keryx.config import socket_path
+
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 2.0)
+    loaded = []
+
+    def fail_second_model(*a, **k):
+        loaded.append(True)
+        raise AssertionError("a second voice model was loaded")
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", fail_second_model)
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    stop = threading.Event()
+    locked = threading.Event()
+    server_threads = []
+
+    def start_soon():
+        with lock.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            locked.set()
+            time.sleep(0.25)
+            server_threads.append(
+                _stand_in_daemon(socket_path(), 0.05, {"ok": True, "seconds": 0.5}, stop)
+            )
+            stop.wait(2.0)
+
+    starter = threading.Thread(target=start_soon, daemon=True)
+    starter.start()
+    assert locked.wait(2)
+    try:
+        out = tmp_path / "starting.wav"
+        assert cli.main(["say", "--out", str(out), "Hello once ready."]) == 0
+        assert not loaded
+    finally:
+        stop.set()
+        starter.join(2)
+        for t in server_threads:
+            t.join(2)
+
+
+def test_say_out_shares_one_deadline_between_lock_wait_and_render(monkeypatch, tmp_path):
+    import fcntl
+    import threading
+    import time
+
+    from keryx.config import socket_path
+
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 0.5)
+    loaded = []
+
+    def fail_second_model(*a, **k):
+        loaded.append(True)
+        raise AssertionError("a second voice model was loaded")
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", fail_second_model)
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    stop = threading.Event()
+    locked = threading.Event()
+    server_threads = []
+
+    def slow_start_and_render():
+        with lock.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            locked.set()
+            time.sleep(0.25)
+            server_threads.append(
+                _stand_in_daemon(socket_path(), 0.5, {"ok": True, "seconds": 0.5}, stop)
+            )
+            stop.wait(2.0)
+
+    starter = threading.Thread(target=slow_start_and_render, daemon=True)
+    starter.start()
+    assert locked.wait(2)
+    try:
+        out = tmp_path / "combined-timeout.wav"
+        assert cli.main(["say", "--out", str(out), "Combined wait."]) == 1
+        assert not loaded
+    finally:
+        stop.set()
+        starter.join(2)
+        for t in server_threads:
+            t.join(2)
+
+
+def test_say_out_falls_back_after_retiring_daemon_releases_lock(monkeypatch, tmp_path):
+    import fcntl
+    import threading
+    import time
+
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 2.0)
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    locked = threading.Event()
+
+    def retire():
+        with lock.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            locked.set()
+            time.sleep(0.25)
+
+    retiring = threading.Thread(target=retire, daemon=True)
+    retiring.start()
+    assert locked.wait(2)
+    try:
+        out = tmp_path / "retire.wav"
+        assert cli.main(["say", "--out", str(out), "After retire."]) == 0
+        assert len(rendered) == 1
+    finally:
+        retiring.join(2)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ConnectionResetError(errno.ECONNRESET, "Connection reset by peer"),
+        BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable"),
+    ],
+    ids=["econnreset", "eagain"],
+)
+def test_say_out_retries_then_succeeds_on_reset_or_full_queue(monkeypatch, tmp_path, exc):
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 2.0)
+    monkeypatch.setattr(client, "lock_held", lambda *a, **k: True)
+    calls = []
+
+    def flaky_send(req, *a, **k):
+        calls.append(req)
+        if len(calls) == 1:
+            raise exc
+        return {"ok": True, "seconds": 0.4}
+
+    monkeypatch.setattr(client, "send", flaky_send)
+    monkeypatch.setattr(
+        "keryx.voice.KokoroVoice",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("a second voice model was loaded")),
+    )
+    out = tmp_path / "retry.wav"
+    assert cli.main(["say", "--out", str(out), "Retry render."]) == 0
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ConnectionResetError(errno.ECONNRESET, "Connection reset by peer"),
+        BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable"),
+    ],
+    ids=["econnreset", "eagain"],
+)
+def test_say_out_falls_back_in_process_after_reset_or_full_queue_when_daemon_gone(
+    monkeypatch, tmp_path, exc
+):
+    monkeypatch.setattr(client, "RENDER_WAIT_SECONDS", 2.0)
+    held = iter([True, False])
+    monkeypatch.setattr(client, "lock_held", lambda *a, **k: next(held))
+    calls = []
+
+    def failing_send(req, *a, **k):
+        calls.append(req)
+        raise exc
+
+    monkeypatch.setattr(client, "send", failing_send)
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "fallback.wav"
+    assert cli.main(["say", "--out", str(out), "Fallback render."]) == 0
+    assert len(calls) == 2
+    assert len(rendered) == 1
+
+
+def test_say_out_falls_back_when_cache_path_is_a_file(monkeypatch, tmp_path):
+    cache_file = tmp_path / "not_a_dir"
+    cache_file.write_text("x")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_file))
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "file-cache.wav"
+    assert cli.main(["say", "--out", str(out), "File cache path."]) == 0
+    assert len(rendered) == 1
+
+
+def test_say_out_falls_back_when_cache_dir_has_no_access(monkeypatch, tmp_path):
+    no_access = tmp_path / "no_access"
+    no_access.mkdir(mode=0o000)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(no_access))
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "no-access.wav"
+    try:
+        assert cli.main(["say", "--out", str(out), "No access cache."]) == 0
+        assert len(rendered) == 1
+    finally:
+        no_access.chmod(0o700)
+
+
+def test_say_out_falls_back_when_daemon_reports_unknown_op(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        client, "send", lambda *a, **k: {"ok": False, "error": "unknown op 'render'"}
+    )
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "unknown-op.wav"
+    assert cli.main(["say", "--out", str(out), "Older daemon."]) == 0
+    assert len(rendered) == 1
+
+
+def test_say_out_falls_back_on_enametoolong(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        client,
+        "send",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(errno.ENAMETOOLONG, "File name too long")),
+    )
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "enametoolong.wav"
+    assert cli.main(["say", "--out", str(out), "Name too long."]) == 0
+    assert len(rendered) == 1
 
 
 def test_say_normal_speech_plays_via_daemon(sent):
