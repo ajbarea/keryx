@@ -826,6 +826,59 @@ def test_say_out_falls_back_in_process_after_reset_or_full_queue_when_daemon_gon
     assert len(rendered) == 1
 
 
+def test_say_out_falls_back_when_cache_path_is_a_file(monkeypatch, tmp_path):
+    cache_file = tmp_path / "not_a_dir"
+    cache_file.write_text("x")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_file))
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "file-cache.wav"
+    assert cli.main(["say", "--out", str(out), "File cache path."]) == 0
+    assert len(rendered) == 1
+
+
+def test_say_out_falls_back_when_cache_dir_has_no_access(monkeypatch, tmp_path):
+    no_access = tmp_path / "no_access"
+    no_access.mkdir(mode=0o000)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(no_access))
+    rendered = []
+
+    class MockVoice:
+        voice = VoiceSpec(("af_heart",))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def has(self, spec):
+            return True
+
+    monkeypatch.setattr("keryx.voice.KokoroVoice", MockVoice)
+    monkeypatch.setattr(
+        "keryx.voice.render_wav",
+        lambda text, path, voice, engine, lex: rendered.append((text, path, voice)) or 1.0,
+    )
+    out = tmp_path / "no-access.wav"
+    try:
+        assert cli.main(["say", "--out", str(out), "No access cache."]) == 0
+        assert len(rendered) == 1
+    finally:
+        no_access.chmod(0o700)
+
+
 
 def test_say_normal_speech_plays_via_daemon(sent):
     assert cli.main(["say", "Hello", "world"]) == 0

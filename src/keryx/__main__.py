@@ -551,7 +551,8 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
                 except (OSError, ValueError) as exc:
                     if isinstance(exc, OSError) and (
-                        exc.errno == errno.ENAMETOOLONG or "AF_UNIX path too long" in str(exc)
+                        exc.errno in (errno.ENAMETOOLONG, errno.ENOTDIR, errno.EACCES)
+                        or "AF_UNIX path too long" in str(exc)
                     ):
                         break
                     print(
