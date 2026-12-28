@@ -40,9 +40,10 @@ def spawn() -> subprocess.Popen:
     """Start a detached daemon that outlives the hook process.
 
     It logs to `daemon.log` itself. What only a dying process writes to stderr (an import
-    error, a native abort) goes to `daemon.stderr`, private and new with each daemon. The
-    previous one, when non-empty, moves to `daemon.stderr.1`, where a retiring daemon keeps
-    writing its last words instead of having them overwritten.
+    error, a native abort) goes to `daemon.stderr`, private to you. A non-empty `daemon.stderr`
+    moves to `daemon.stderr.1` so a fresh file opens and a retiring daemon keeps writing its
+    last words there; an empty one stays in place for append so any late output on exit still
+    lands in `daemon.stderr`.
     """
     # Only the newest: the rotation below would replace a moved `.1` at once, so the old one
     # stays in the cache folder.
@@ -51,8 +52,6 @@ def spawn() -> subprocess.Popen:
     with contextlib.suppress(OSError):
         if err.stat().st_size > 0:
             os.replace(err, err.with_name(f"{err.name}.1"))
-        else:
-            os.unlink(err)
     try:
         fd = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     except OSError:  # no log is no reason for silence; `keryx status` names it
