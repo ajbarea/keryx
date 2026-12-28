@@ -162,6 +162,55 @@ def test_a_daemon_that_lost_the_lock_to_a_retiring_one_is_spawned_again(monkeypa
     assert len(spawned) == 2
 
 
+def test_send_or_spawn_spawns_when_lock_file_is_unreadable(monkeypatch):
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("123:0")
+    lock.chmod(0o000)
+    spawned = []
+
+    def send(req, *a, **k):
+        if not spawned:
+            raise FileNotFoundError
+        return {"ok": True}
+
+    monkeypatch.setattr(client, "send", send)
+    monkeypatch.setattr(client, "spawn", lambda: spawned.append(1) or ExitedDaemon(None))
+    try:
+        assert client.send_or_spawn({"op": "warm"}, wait=0.5) == {"ok": True}
+        assert len(spawned) == 1
+    finally:
+        lock.chmod(0o600)
+
+
+def test_send_or_spawn_spawns_when_filesystem_lacks_flock(monkeypatch):
+    import errno
+    import fcntl
+
+    lock = client.daemon_lock()
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("123:0")
+    real_flock = fcntl.flock
+
+    def flock(fh, op):
+        if op & fcntl.LOCK_NB:
+            raise OSError(errno.ENOLCK, "no locks available")
+        return real_flock(fh, op)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    spawned = []
+
+    def send(req, *a, **k):
+        if not spawned:
+            raise FileNotFoundError
+        return {"ok": True}
+
+    monkeypatch.setattr(client, "send", send)
+    monkeypatch.setattr(client, "spawn", lambda: spawned.append(1) or ExitedDaemon(None))
+    assert client.send_or_spawn({"op": "warm"}, wait=0.5) == {"ok": True}
+    assert len(spawned) == 1
+
+
 @pytest.mark.parametrize(
     "reply",
     [

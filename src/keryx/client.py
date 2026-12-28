@@ -169,10 +169,10 @@ def lock_held(sock_path: Path | None = None) -> bool:
         with open(daemon_lock(sock_path)) as fh:
             fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
             return False
-    except FileNotFoundError:
-        return False
-    except OSError:
+    except BlockingIOError:
         return True
+    except OSError:
+        return False
 
 
 def daemon_pid() -> str:
