@@ -1018,6 +1018,55 @@ def test_a_long_text_is_not_all_held_in_memory(tmp_path):
     sp.close()
 
 
+def test_a_long_text_is_said_to_its_end(tmp_path):
+    sp = Speaker(lambda t: t, CountingVoice(seconds=30), FakePlayer(), tmp_path)
+    sentences = [f"S{n}." for n in range(40)]
+    sp.submit(Utterance(" ".join(sentences), kind="notice"))
+    wait_idle(sp, 20)
+    sp.close()
+    assert list(sp.spoken) == sentences
+
+
+def test_a_cut_text_gives_way_while_another_line_still_plays(tmp_path):
+    player, voice = FakePlayer(hold=True), CountingVoice(seconds=30)
+    sp = Speaker(lambda t: t, voice, player, tmp_path)
+    sp.submit(Utterance("Playing.", kind="notice", session="a"))
+    assert player.started.wait(2)
+    sp.submit(Utterance(" ".join(f"S{n}." for n in range(100)), kind="notice", session="b"))
+    wait_for(lambda: sp._held >= 120)
+    time.sleep(0.05)
+    made = len(voice.voices)
+    sp.submit(Utterance("The reply.", session="c"))
+    wait_for(lambda: sp._pending)  # behind the text, which waits for room
+    cut(sp, "b")
+    wait_for(lambda: len(voice.voices) == made + 1)  # the reply, with the first line still playing
+    assert len(player.played) == 1
+    player.release.set()
+    wait_idle(sp)
+    sp.close()
+
+
+def test_the_music_stays_down_while_the_next_sentence_is_written(
+    tmp_path, quick_unduck, monkeypatch
+):
+    from keryx import speaker as speaker_mod
+
+    write = speaker_mod.write_wav
+
+    def slow(path, samples, rate):
+        time.sleep(0.2)  # longer than the quiet that brings the music back
+        return write(path, samples, rate)
+
+    monkeypatch.setattr(speaker_mod, "write_wav", slow)
+    player = FakePlayer()
+    sp = Speaker(lambda t: t, FakeVoice(), player, tmp_path)
+    sp.submit(Utterance("One. Two. Three."))
+    wait_idle(sp)
+    wait_for(lambda: player.events[-1:] == ["unduck"])
+    sp.close()
+    assert player.events == ["duck", "unduck"]
+
+
 def test_a_long_text_left_unheard_does_not_hold_up_closing(tmp_path):
     voice = CountingVoice(seconds=30)
     sp = Speaker(lambda t: t, voice, FakePlayer(hold=True), tmp_path)
