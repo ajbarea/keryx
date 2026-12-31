@@ -61,7 +61,7 @@ def is_replay_event(event: dict, entrypoint: str) -> bool:
 def source_name(cwd: str) -> str:
     """The repo a session works in, by its main checkout's name (worktrees included).
 
-    Read from `.git` directly rather than through `git`, so a prompt's stop never waits on
+    Read from `.git` directly rather than through `git`, so a prompt never waits on
     a subprocess. A worktree's `.git` file names its git dir, whose `commondir` leads to
     the main checkout's `.git` (gitrepository-layout).
     """

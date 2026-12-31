@@ -249,10 +249,15 @@ class Speaker:
             if last is None or not last.line:
                 return False
             # Cut off what that session is saying now, so the replay is not heard after it, and
-            # a replay still waiting, so asking twice does not say it twice. Any other line not
-            # heard yet, synthesized or not, plays first. One lock from reading the last line to
-            # here, so no new line can start in between and be cut.
-            self._cancel(lambda u: (u.heard or u.replay) and _owned(u, last.session, last.terminal))
+            # a waiting replay of the same line, so asking twice does not say it twice. Any other
+            # line still waiting, synthesized or not, plays first. One lock from reading the last
+            # line to here, so no new line can start in between and be cut.
+            self._cancel(
+                lambda u: (
+                    (u.heard or (u.replay and u.line == last.line))
+                    and _owned(u, last.session, last.terminal)
+                )
+            )
             self.submit(dataclasses.replace(last, cancelled=threading.Event(), replay=True))
             return True
 

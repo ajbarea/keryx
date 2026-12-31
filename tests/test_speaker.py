@@ -742,13 +742,48 @@ def test_asking_again_twice_says_the_line_once(make):
     assert list(sp.spoken) == ["Old.", "Playing.", "Old."]
 
 
+def test_asking_again_keeps_a_waiting_replay_of_another_line(make):
+    class StepPlayer(FakePlayer):
+        """Holds each clip until `step` lets one through."""
+
+        def __init__(self):
+            super().__init__()
+            self.step = threading.Semaphore(0)
+
+        def play(self, wav, seconds, interrupt):
+            self.played.append(wav.name)
+            while not self.step.acquire(timeout=0.01):
+                if interrupt.is_set():
+                    return False
+            return True
+
+    player = StepPlayer()
+    sp = make(player)
+    sp.submit(Utterance("One. Two.", kind="notice", session="a"))
+    wait_for(lambda: len(player.played) == 1)
+    sp.submit(Utterance("Other.", kind="notice", session="a"))
+    assert sp.again("a") is True  # cuts "One.", and its replay waits behind "Other."
+    wait_for(lambda: len(player.played) == 2)
+    assert sp.again("a") is True  # cuts "Other.", and must leave that replay alone
+    wait_for(lambda: len(player.played) == 3)  # the cut has landed
+    for _ in range(3):
+        player.step.release()
+    wait_idle(sp)
+    assert list(sp.spoken) == ["One.", "Other.", "One.", "Two.", "Other."]
+
+
 def test_a_line_becomes_the_last_one_in_the_same_step_as_it_is_heard(make):
     sp = make()
     seen = []
     remember = sp._remember
 
+    def try_lock():
+        if got := sp._cond.acquire(timeout=0.05):
+            sp._cond.release()
+        seen.append(got)
+
     def spy(utt):
-        other = threading.Thread(target=lambda: seen.append(sp._cond.acquire(timeout=0.05)))
+        other = threading.Thread(target=try_lock)
         other.start()
         other.join()
         remember(utt)
