@@ -36,7 +36,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
     "ty>=1.5,<1.6",
-    "zensical>=0.1.6",
+    "zensical>=0.1.7",
     "zizmor>=1.33.1",
 ]
 
