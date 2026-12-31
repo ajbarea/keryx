@@ -1,6 +1,7 @@
 import dataclasses
 import threading
 import time
+import weakref
 
 import numpy as np
 import pytest
@@ -906,9 +907,10 @@ def test_the_reply_clip_is_kept_before_volume(tmp_path):
 
     class Replies(ReplyClips):
         def __init__(self):  # no folder: save only records
+            super().__init__(None)
             self.saved: list = []
 
-        def save(self, session, sentences):
+        def save(self, session, sentences, text, at):
             self.saved.append((session, sentences))
 
     replies = Replies()
@@ -924,3 +926,221 @@ def test_the_reply_clip_is_kept_before_volume(tmp_path):
     ((session, clips),) = replies.saved
     assert session == "s1"
     assert [float(np.abs(samples).max()) for samples, _ in clips] == [0.5]
+
+
+class CountingVoice(FakeVoice):
+    """Says its nth sentence at level n / 1000, for `seconds`."""
+
+    def __init__(self, seconds=0.01):
+        super().__init__()
+        self.seconds = seconds
+
+    def synth(self, text, voice=None):
+        super().synth(text, voice)
+        level = len(self.voices) / 1000
+        return np.full(round(24000 * self.seconds), level, dtype=np.float32), 24000
+
+
+class HearingPlayer(FakePlayer):
+    """Records the level of each clip, read as it starts and again as it ends."""
+
+    def __init__(self, hold=False):
+        super().__init__(hold)
+        self.heard = []
+
+    def play(self, wav, seconds, interrupt):
+        import soundfile as sf
+
+        first = float(sf.read(wav)[0].max())
+        done = super().play(wav, seconds, interrupt)
+        time.sleep(0.002)  # so that a slot written too early is seen
+        self.heard.append((round(first, 3), round(float(sf.read(wav)[0].max()), 3)))
+        return done
+
+
+def test_audio_waiting_in_memory_is_heard_in_order_and_never_overwritten(tmp_path):
+    player, voice = HearingPlayer(hold=True), CountingVoice()
+    sp = Speaker(lambda t: t, voice, player, tmp_path)
+    for i in range(6):  # 30 sentences, far more than there are slots
+        sp.submit(Utterance(" ".join(f"S{i}{n}." for n in range(5)), session=f"s{i}"))
+    wait_for(lambda: len(voice.voices) == 30)  # all of it made during the first clip
+    assert len(player.played) == 1 and len(list(tmp_path.glob("*.wav"))) <= 4
+    player.release.set()
+    wait_idle(sp, 10)
+    sp.close()
+    assert player.heard == [(n / 1000, n / 1000) for n in range(1, 31)]
+
+
+def test_a_volume_change_is_heard_at_the_very_next_clip(tmp_path):
+    player, volume = HearingPlayer(hold=True), [100]
+    sp = Speaker(lambda t: t, CountingVoice(), player, tmp_path, volume=lambda: volume[0])
+    sp.submit(Utterance("One. Two. Three.", session="a"))
+    wait_for(lambda: sp._play_q.full())  # Two is on disk already
+    volume[0] = 0
+    player.release.set()
+    wait_idle(sp)
+    sp.close()
+    assert player.heard == [(0.001, 0.001), (0.0, 0.0), (0.0, 0.0)]
+    assert player.played == ["keryx-0.wav", "keryx-1.wav", "keryx-2.wav"]
+
+
+def test_a_volume_that_cannot_be_read_does_not_end_speech(tmp_path):
+    reads = []
+
+    def volume():
+        reads.append(1)
+        if len(reads) % 2 == 0:  # as each clip comes up to play
+            raise RuntimeError("no volume")
+        return 100
+
+    sp = Speaker(lambda t: t, FakeVoice(), FakePlayer(), tmp_path, volume=volume)
+    for text in ("One.", "Two."):
+        sp.submit(Utterance(text))
+        wait_idle(sp)
+    sp.close()
+    assert list(sp.spoken) == ["One.", "Two."]
+
+
+def test_a_long_text_is_not_all_held_in_memory(tmp_path):
+    player = FakePlayer(hold=True)
+    voice = CountingVoice(seconds=30)
+    sp = Speaker(lambda t: t, voice, player, tmp_path)
+    document = " ".join(f"S{n}." for n in range(100))
+    sp.submit(Utterance(document, kind="notice"))
+    assert player.started.wait(5)
+    time.sleep(0.5)
+    made = len(voice.voices)
+    assert 5 <= made <= 9, "120 s in memory, two on disk, one playing, one in hand each way"
+    sp.submit(Utterance("After it.", kind="notice"))
+    sp._cancel(lambda u: u.text == document)
+    player.release.set()
+    wait_idle(sp)
+    assert list(sp.spoken)[-1] == "After it.", "a cut text gives way at once"
+    assert len(voice.voices) == made + 1
+    sp.close()
+
+
+def test_a_long_text_does_not_hold_the_audio_it_has_played(tmp_path):
+    made: list[weakref.ref] = []
+    held: list[int] = []
+
+    class Watched(CountingVoice):
+        def synth(self, text, voice=None):
+            audio, rate = super().synth(text, voice)
+            made.append(weakref.ref(audio))
+            return audio, rate
+
+    class Counting(FakePlayer):
+        def play(self, wav, seconds, interrupt):
+            held.append(sum(ref() is not None for ref in made))
+            super().play(wav, seconds, interrupt)
+
+    sp = Speaker(lambda t: t, Watched(seconds=30), Counting(), tmp_path)
+    sp.submit(Utterance(" ".join(f"S{n}." for n in range(40)), kind="notice"))
+    wait_idle(sp, 20)
+    sp.close()
+    assert len(made) == 40
+    assert max(held) <= 10, "about two minutes of it, not twenty"
+
+
+def test_a_long_text_is_said_to_its_end(tmp_path):
+    sp = Speaker(lambda t: t, CountingVoice(seconds=30), FakePlayer(), tmp_path)
+    sentences = [f"S{n}." for n in range(40)]
+    sp.submit(Utterance(" ".join(sentences), kind="notice"))
+    wait_idle(sp, 20)
+    sp.close()
+    assert list(sp.spoken) == sentences
+
+
+def test_a_cut_text_gives_way_while_another_line_still_plays(tmp_path):
+    player, voice = FakePlayer(hold=True), CountingVoice(seconds=30)
+    sp = Speaker(lambda t: t, voice, player, tmp_path)
+    sp.submit(Utterance("Playing.", kind="notice", session="a"))
+    assert player.started.wait(2)
+    sp.submit(Utterance(" ".join(f"S{n}." for n in range(100)), kind="notice", session="b"))
+    wait_for(lambda: sp._held >= 120)
+    time.sleep(0.05)
+    made = len(voice.voices)
+    sp.submit(Utterance("The reply.", session="c"))
+    wait_for(lambda: sp._pending)  # behind the text, which waits for room
+    cut(sp, "b")
+    wait_for(lambda: len(voice.voices) == made + 1)  # the reply, with the first line still playing
+    assert len(player.played) == 1
+    player.release.set()
+    wait_idle(sp)
+    sp.close()
+
+
+def test_the_music_stays_down_while_the_next_sentence_is_written(
+    tmp_path, quick_unduck, monkeypatch
+):
+    from keryx import speaker as speaker_mod
+
+    write = speaker_mod.write_wav
+
+    def slow(path, samples, rate):
+        time.sleep(0.2)  # longer than the quiet that brings the music back
+        return write(path, samples, rate)
+
+    monkeypatch.setattr(speaker_mod, "write_wav", slow)
+    player = FakePlayer()
+    sp = Speaker(lambda t: t, FakeVoice(), player, tmp_path)
+    sp.submit(Utterance("One. Two. Three."))
+    wait_idle(sp)
+    wait_for(lambda: player.events[-1:] == ["unduck"])
+    sp.close()
+    assert player.events == ["duck", "unduck"]
+
+
+def test_a_long_text_left_unheard_does_not_hold_up_closing(tmp_path):
+    voice = CountingVoice(seconds=30)
+    sp = Speaker(lambda t: t, voice, FakePlayer(hold=True), tmp_path)
+    sp.submit(Utterance(" ".join(f"S{n}." for n in range(100)), kind="notice"))
+    wait_for(lambda: sp._held >= 120)
+    with sp._cond:
+        sp._closed = True
+        sp._cond.notify_all()
+    sp._threads[1].join(2)
+    assert not sp._threads[1].is_alive() and len(voice.voices) < 10
+    sp.stop()
+    sp.close()
+
+
+def test_a_slot_that_cannot_be_written_does_not_silence_later_speech(tmp_path, caplog, monkeypatch):
+    from keryx import speaker as speaker_mod
+
+    write, broken = speaker_mod.write_wav, [True]
+
+    def flaky(path, samples, rate):
+        if broken:
+            broken.pop()
+            raise OSError("disk full")
+        return write(path, samples, rate)
+
+    monkeypatch.setattr(speaker_mod, "write_wav", flaky)
+    sp = Speaker(lambda t: t, FakeVoice(), FakePlayer(), tmp_path)
+    sp.submit(Utterance("First.", session="s1"))
+    sp.submit(Utterance("Second."))
+    wait_idle(sp)
+    sp.close()
+    assert list(sp.spoken) == ["Second."]
+    assert sp._unplayed == 0 and sp._quiet()
+    assert [r for r in caplog.records if getattr(r, "event", None) == "clip.write_failed"]
+
+
+def test_closing_waits_once_for_all_its_threads(tmp_path):
+    go, busy = threading.Event(), threading.Event()
+
+    class Hung(FakeVoice):
+        def synth(self, text, voice=None):
+            busy.set()
+            go.wait(10)
+            return super().synth(text, voice)
+
+    sp = Speaker(lambda t: t, Hung(), FakePlayer(), tmp_path)
+    sp.submit(Utterance("One.", kind="notice"))
+    assert busy.wait(5)
+    began = time.monotonic()
+    sp.close(0.5)
+    assert 0.4 < time.monotonic() - began < 1.0
+    go.set()

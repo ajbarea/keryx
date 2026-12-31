@@ -80,7 +80,7 @@ every setting had a variable; put those in the file instead.
 | `~/.cache/keryx/voices.json` | Which voice each repo was given |
 | `~/.cache/keryx/venv-<version>-<checksum>` | One venv per plugin version and checkout |
 | `<audio_dir>` | Spoken WAVs, rotating through 8 slots (in `config-<mark>` inside it with another `XDG_CONFIG_HOME`); deleted when the daemon exits, and after a crash or a PC shutdown when it next starts. In a folder reached through a link they stay |
-| `replies/` beside klepsydra's fleet folder | Each session's latest reply as a WAV, the newest 32 sessions' ([format](reply-clips.md)); `keryx off` does not delete them |
+| `replies/` beside klepsydra's fleet folder | Each session's latest reply as a WAV and a mark that says which reply it is, the newest 32 sessions' ([format](reply-clips.md)); `keryx off` does not delete them |
 
 Each plugin version runs in its own venv. One whose checkout has been removed is deleted the
 next time keryx runs. The unversioned `~/.cache/keryx/venv` from 0.5.0 and earlier is never

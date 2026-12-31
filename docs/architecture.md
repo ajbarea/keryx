@@ -43,9 +43,9 @@ Windows, reading the WAV that Kokoro wrote to `audio_dir`.
    instead, up to 320 characters.
 4. **Speak.** Kokoro-82M, through `kokoro-onnx`, turns each sentence into audio. It runs on
    CUDA when the `cuda` extra is installed and falls back to the CPU provider otherwise.
-   Synthesis runs up to two sentences ahead of playback. Each sentence is brought to the configured
+   Each reply is synthesized whole at once; only the playing waits its turn. Each sentence is brought to the configured
    loudness (-16 LUFS by default), limited so sample peaks stay under -1.5 dBFS, and scaled by the
-   configured `volume` (0 to 100, read as each clip is synthesized; the reply clip keeps the unscaled audio).
+   configured `volume` (0 to 100, read as each clip starts to play; the reply clip keeps the unscaled audio).
 5. **Play.** One long-lived PowerShell process plays each WAV through MCI and reports when
    the clip stops. The WAV must sit on a Windows drive.
 

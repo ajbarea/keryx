@@ -1,10 +1,11 @@
 """The speech queue: shorten each utterance, synthesize it sentence by sentence, play it.
 
 Shortening has its own thread, so a notice is spoken while a reply waits on the model.
-Synthesis runs ahead of playback, by up to PLAY_AHEAD queued sentences plus the one in
-flight and one waiting for room, so speech starts after the first sentence is ready instead
-of after the whole line. A repo name is announced when its line starts playing, and only if
-the last line heard came from another repo. One queue serves every Claude
+Each line is synthesized whole as soon as its words are ready, and its audio waits in memory
+for its turn, so a reply's clip is kept long before it is heard; speech starts after the first
+sentence is ready. The next PLAY_AHEAD sentences are written to disk ahead of their turn, so
+the pause between sentences holds no slow write. A repo name is announced when its line starts
+playing, and only if the last line heard came from another repo. One queue serves every Claude
 session on the machine, so sessions never talk over each other.
 """
 
@@ -15,6 +16,7 @@ import itertools
 import logging
 import queue
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -36,9 +38,13 @@ from keryx.voices import POOL, VoiceSpec, holder
 log = logging.getLogger("keryx")
 
 RING = 8  # WAV slots; more than can be queued for playback at once
-PLAY_AHEAD = 2
+PLAY_AHEAD = 2  # sentences on disk, waiting to be played
+# Seconds of a text's audio that may wait in memory (about 6 MB a minute) before the rest of it is
+# synthesized. Not for replies, which are short: `keryx say` reads whole documents aloud.
+HOLD_SECONDS = 120.0
 # Other apps come back up after this much quiet, so the music does not pump between lines.
 UNDUCK_AFTER = 1.0
+KEEP_WAIT = 2.0  # seconds `close` waits for replies being kept, on a hung drive say
 LAST_LINES = 64  # holders whose last line can be said again
 ANNOUNCEMENTS = 32  # synthesized repo names kept
 
@@ -64,7 +70,7 @@ class SpeechQueue(Protocol):
     def pin(self, holder: str, label: str) -> bool: ...
     def knows(self, spec: VoiceSpec) -> bool: ...
     def again(self, holder: str) -> bool: ...
-    def close(self, timeout: float = 5.0) -> None: ...
+    def close(self, timeout: float = 15.0) -> None: ...
     def idle(self) -> bool: ...
     def render(self, text: str, path: Path, voice: VoiceSpec | None = None) -> float: ...
 
@@ -83,18 +89,32 @@ class Utterance:
     announced: bool = False  # its source name was heard before the line
     always_announce: bool = False  # a replay repeats the name it was first heard with
     replay: bool = False  # said before; only here because someone asked again
+    at: float = field(default_factory=time.time)  # when keryx was given it
 
 
 @dataclass(frozen=True, slots=True)
 class _Clip:
-    """One sentence's audio for the play thread; no `wav` marks all of `utt`'s audio queued."""
+    """One sentence's audio for the play thread; no `samples` marks all of `utt`'s audio queued."""
 
     utt: Utterance
-    wav: Path | None = None
-    seconds: float = 0.0
+    samples: np.ndarray | None = None  # before the volume setting
+    rate: int = 1
     announcement: bool = False
-    levels: list[float] = field(default_factory=list)
     sentence: str = ""  # what `spoken` records once the clip plays
+
+    @property
+    def seconds(self) -> float:
+        return 0.0 if self.samples is None else len(self.samples) / self.rate
+
+
+@dataclass(frozen=True, slots=True)
+class _Laid:
+    """A clip in its slot on disk, at the volume it was written with."""
+
+    clip: _Clip
+    wav: Path
+    volume: int
+    levels: list[float]
 
 
 class Speaker:
@@ -113,7 +133,7 @@ class Speaker:
         """`voices` picks each session's voice; None speaks everything in the default.
         `pronounce` rewrites each sentence just before synthesis; `signal` tells klepsydra
         which clip is playing; `replies` keeps each session's latest reply for it; `volume`
-        supplies the 0-100 playback volume read before each clip."""
+        supplies the 0-100 playback volume, read as each clip starts to play."""
         self._signal = signal
         self._replies = replies
         self._volume = volume or volume_reader()
@@ -133,13 +153,17 @@ class Speaker:
         self._announcements: dict[tuple[str, VoiceSpec | None], tuple[np.ndarray, int]] = {}
         self._slots = itertools.cycle(range(RING))
         # A clip to play, a clip without audio once its utt's audio is all queued, None to stop.
-        self._play_q: queue.Queue[_Clip | None] = queue.Queue(PLAY_AHEAD)
+        self._made_q: queue.SimpleQueue[_Clip | None] = queue.SimpleQueue()
+        self._play_q: queue.Queue[_Laid | _Clip | None] = queue.Queue(PLAY_AHEAD)
+        self._unplayed = 0  # clips on their way from synthesis to the play thread
+        self._held = 0.0  # seconds of audio in `_made_q`, but for replies'
         self._closed = False
         self._synthesizing = False  # the synth thread holds an utterance
         self.spoken: deque[str] = deque(maxlen=50)  # recent sentences, for logs and tests
         self._threads = [
             threading.Thread(target=self._shorten_loop, daemon=True),
             threading.Thread(target=self._synth_loop, daemon=True),
+            threading.Thread(target=self._lay_loop, daemon=True),
             threading.Thread(target=self._play_loop, daemon=True),
         ]
         for t in self._threads:
@@ -148,6 +172,8 @@ class Speaker:
     def submit(self, utt: Utterance) -> None:
         if utt.voice is None and self._voices is not None:
             utt.voice = self._voices.assign(holder(utt.terminal, utt.session), utt.source)
+        if self._replies is not None and utt.kind == "reply":
+            self._replies.begin(utt.session, utt.text, utt.at)
         with self._cond:
             (self._to_shorten if utt.kind == "reply" else self._pending).append(utt)
             self._active.append(utt)
@@ -192,13 +218,19 @@ class Speaker:
             # Never synthesized, so no end-of-audio marker will come to retire them.
             for utt in dropped:
                 self._active.remove(utt)
+                self._keep(utt, [])
+            self._cond.notify_all()  # a long text may be waiting for room
 
-    def close(self, timeout: float = 5.0) -> None:
+    def close(self, timeout: float = 15.0) -> None:
+        """End the threads, waiting `timeout` seconds at most for all of them together."""
         with self._cond:
             self._closed = True
             self._cond.notify_all()
+        deadline = time.monotonic() + timeout
         for t in self._threads:
-            t.join(timeout)
+            t.join(max(0.0, deadline - time.monotonic()))
+        if self._replies is not None:
+            self._replies.close(time.monotonic() + KEEP_WAIT)
         if self._signal is not None:
             self._signal.clear()
             self._signal.close()
@@ -223,7 +255,7 @@ class Speaker:
     def _quiet(self) -> bool:
         """Nothing left to synthesize or play; a reply still being shortened does not count."""
         with self._cond:
-            return not self._pending and not self._synthesizing and self._play_q.empty()
+            return not self._pending and not self._synthesizing and not self._unplayed
 
     def _shorten_loop(self) -> None:
         while (utt := self._next(self._to_shorten)) is not None:
@@ -235,6 +267,7 @@ class Speaker:
             with self._cond:
                 if utt.cancelled.is_set():
                     self._active.remove(utt)
+                    self._keep(utt, [])
                     continue
                 utt.line = line
                 self._pending.append(utt)
@@ -291,19 +324,41 @@ class Speaker:
                     self._clip(utt, f"{utt.source}:", announcement=True)
                 said: list[tuple[np.ndarray, int]] = []
                 for sentence in sentences:
-                    if utt.cancelled.is_set():
+                    if not self._room(utt) or utt.cancelled.is_set():
                         break
-                    if (audio := self._clip(utt, sentence)) is not None:
+                    audio = self._clip(utt, sentence)
+                    # A notice's audio is not held to the end of its text.
+                    if audio is not None and utt.kind == "reply":
                         said.append(audio)
-                # A reply without its repo name, as far as it was synthesized when cut off;
-                # a replay is a notice.
-                if self._replies is not None and utt.kind == "reply":
-                    self._replies.save(utt.session, said)
+                self._keep(utt, said)
             except Exception:
                 failed("clip.synth_failed", f"could not synthesize {len(utt.text)} chars", utt)
             finally:
-                self._play_q.put(_Clip(utt))
-        self._play_q.put(None)
+                self._made(_Clip(utt))
+        self._made_q.put(None)
+
+    def _keep(self, utt: Utterance, said: list[tuple[np.ndarray, int]]) -> None:
+        """Keep a reply's clip: without its repo name, and as far as it was synthesized when cut
+        off. A replay is a notice."""
+        if self._replies is not None and utt.kind == "reply":
+            self._replies.save(utt.session, said, utt.text, utt.at)
+
+    def _room(self, utt: Utterance) -> bool:
+        """Wait until more of `utt` may be synthesized; False when it no longer matters."""
+        with self._cond:
+            if utt.kind != "reply":
+                self._cond.wait_for(
+                    lambda: self._held < HOLD_SECONDS or utt.cancelled.is_set() or self._closed
+                )
+            return utt.kind == "reply" or self._held < HOLD_SECONDS
+
+    def _made(self, clip: _Clip) -> None:
+        """Hand `clip` on to be played."""
+        with self._cond:
+            self._unplayed += 1
+            if clip.utt.kind != "reply":
+                self._held += clip.seconds
+        self._made_q.put(clip)
 
     @staticmethod
     def _text(utt: Utterance) -> str:
@@ -316,23 +371,59 @@ class Speaker:
         cost the rest."""
         try:
             with self._synth_lock:
-                clean, rate = self._speak(utt, sentence, announcement)
-            # The reply clip klepsydra keeps is the unscaled one, so a replay follows the volume
-            # at replay time.
-            samples = apply_volume(clean, self._volume())
-            wav = self._audio_dir / slot_name(next(self._slots))
-            seconds = write_wav(wav, samples, rate)
+                samples, rate = self._speak(utt, sentence, announcement)
         except Exception:
             failed("clip.synth_failed", f"could not synthesize {len(sentence)} chars", utt)
+            return None
+        self._made(_Clip(utt, samples, rate, announcement, sentence))
+        return samples, rate
+
+    def _lay_loop(self) -> None:
+        """Write each clip to its slot while the ones before it play."""
+        while (clip := self._made_q.get()) is not None:
+            item: _Laid | _Clip | None = clip
+            if clip.samples is not None:
+                if clip.utt.kind != "reply":
+                    with self._cond:
+                        self._held -= clip.seconds
+                        self._cond.notify_all()
+                item = None
+                if not clip.utt.cancelled.is_set():
+                    item = self._lay(clip, self._audio_dir / slot_name(next(self._slots)))
+            if item is not None:
+                self._play_q.put(item)
+            else:
+                with self._cond:
+                    self._unplayed -= 1
+        self._play_q.put(None)
+
+    def _lay(self, clip: _Clip, wav: Path) -> _Laid | None:
+        """Write `clip` to `wav` at the volume set now; None, having said why, when it cannot."""
+        assert clip.samples is not None
+        try:
+            # The reply clip klepsydra keeps is the unscaled one, so a replay follows the volume
+            # at replay time.
+            volume = self._volume()
+            samples = apply_volume(clip.samples, volume)
+            write_wav(wav, samples, clip.rate)
+        except Exception:
+            failed("clip.write_failed", f"could not write {wav}", clip.utt)
             return None
         levels: list[float] = []
         if self._signal is not None:
             try:
-                levels = envelope(samples, rate)
+                levels = envelope(samples, clip.rate)
             except Exception as exc:  # the clip still plays, without a wave
                 log.debug("could not compute the envelope: %s", exc)
-        self._play_q.put(_Clip(utt, wav, seconds, announcement, levels, sentence))
-        return clean, rate
+        return _Laid(clip, wav, volume, levels)
+
+    def _stale(self, laid: _Laid) -> bool:
+        """Whether the volume was changed after `laid` was written."""
+        try:
+            return self._volume() != laid.volume
+        except Exception as exc:  # play it as it is
+            log.debug("could not read the volume: %s", exc)
+            return False
 
     def _speak(self, utt: Utterance, sentence: str, announcement: bool) -> tuple[np.ndarray, int]:
         said = self._pronounce(sentence)
@@ -360,36 +451,43 @@ class Speaker:
                 continue
             if item is None:
                 break
-            utt, wav, announcement = item.utt, item.wav, item.announcement
-            if wav is None:
-                with self._cond:
-                    self._active.remove(utt)
-                continue
+            with self._cond:
+                self._unplayed -= 1
+                if isinstance(item, _Clip):
+                    self._active.remove(item.utt)
+                    continue
+            laid, clip = item, item.clip
+            utt, announcement = clip.utt, clip.announcement
             if utt.cancelled.is_set() or not self._due(utt, announcement):
                 continue
+            if self._stale(laid):
+                fresh = self._lay(clip, laid.wav)
+                if fresh is None:
+                    continue
+                laid = fresh
             if not ducked:
                 self._safely(self._player.duck)
                 ducked = True
             if self._signal is not None:
                 spec = utt.voice or getattr(self._voice, "voice", None)
                 voice = spec.label() if isinstance(spec, VoiceSpec) else ""
-                self._signal.start(utt, item.seconds, item.levels, voice, utt.terminal, utt.session)
+                self._signal.start(utt, clip.seconds, laid.levels, voice, utt.terminal, utt.session)
             try:
-                heard = self._player.play(wav, item.seconds, utt.cancelled)
+                heard = self._player.play(laid.wav, clip.seconds, utt.cancelled)
             except Exception:
-                failed("clip.play_failed", f"could not play {wav}", utt)
+                failed("clip.play_failed", f"could not play {laid.wav}", utt)
                 heard = None
             if not heard and self._signal is not None:
                 self._signal.clear(utt)  # cut off or failed; a finished clip's file just ages out
             if heard is None:
                 continue
             if not announcement:
-                self.spoken.append(item.sentence)  # heard, or cut off partway
+                self.spoken.append(clip.sentence)  # heard, or cut off partway
             elif heard:
                 with self._cond:
                     self._last_source = utt.source
                     utt.announced = True
-                self.spoken.append(item.sentence)
+                self.spoken.append(clip.sentence)
         if ducked:
             self._safely(self._player.unduck)
 

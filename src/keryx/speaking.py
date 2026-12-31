@@ -70,19 +70,22 @@ def fleet_dir(env: Mapping[str, str] | None = None, osrelease: str | None = None
     return Path(data) / APP_ID / "fleet" if data.startswith("/") else None
 
 
+def read_json(path: Path, limit: int) -> object:
+    """What the JSON file `path` holds, at most `limit` bytes of it read; None when it is no
+    regular file. Never waits, on a FIFO say: speech does not wait for klepsydra's folder."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        # A FIFO or a device is no record, and a non-blocking read of one can return None.
+        return json.loads(f.read(limit)) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else None
+
+
 def face_of(folder: Path | None, session: str) -> str | None:
     """The face klepsydra gave `session` for life, a voice key such as `bm_george`: `face` in
     `<folder>/<session>.json`. None without klepsydra, a record or a face."""
     if folder is None or not re.fullmatch(r"[0-9a-fA-F-]{36}", session):
         return None
     try:
-        # Never blocks on a FIFO: the daemon answers one request at a time.
-        fd = os.open(folder / f"{session}.json", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as f:
-            # A FIFO or a device is no record, and a non-blocking read of one can return None.
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                return None
-            record = json.loads(f.read(RECORD_MAX))
+        record = read_json(folder / f"{session}.json", RECORD_MAX)
     except (OSError, ValueError, RecursionError) as exc:
         if not isinstance(exc, FileNotFoundError):
             log.debug("could not read %s's record: %s", session, exc)
