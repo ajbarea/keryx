@@ -70,8 +70,7 @@ memory back, so an idle Kokoro holds 569 MiB of GPU memory instead of 1178 MiB a
 sentence peaks at 1366 MiB, with synthesis time unchanged
 ([CUDA execution provider](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)).
 No `gpu_mem_limit` is set: one below the peak fails in the middle of a sentence, where the CPU
-fallback cannot catch it. Synthesis runs ahead of playback by the play queue's two sentences, the one in
-flight and one waiting for room. The model files are checked against pinned SHA-256 sums after download.
+fallback cannot catch it. The model files are checked against pinned SHA-256 sums after download.
 
 ## Voices
 
@@ -138,6 +137,25 @@ reports the end but cannot be stopped from another thread. MCI (`mciSendString`)
 both, so the loop plays through MCI and the daemon asks `mode` from 0.25 s before a clip's
 end until it reads `stopped`. MCI refuses a path of 128 characters or more, even as a bare name
 from its folder, so the player warns at start when `audio_dir` is that long.
+
+Each reply is synthesized whole as soon as its words are ready, and its audio waits in memory (about 6 MB
+a minute). Until 0.15.0 synthesis stopped a few sentences ahead of playback, so a reply behind another
+one got its [clip](reply-clips.md) only when its turn to speak came, and klepsydra's play button spoke the
+reply before it. Only the next two sentences are written to the Windows drive: a write there costs
+milliseconds that would lengthen the pause between sentences. The volume is read again as each clip starts,
+and a clip written before a change is written once more. Measured 2026-12-31 on the GPU, with two
+five-sentence replies sent together, three times, and a player that makes no sound and lasts as long as each
+clip (the PC had no sound device then):
+
+| Median | Before | Now |
+| --- | --- | --- |
+| First sentence starts | 0.45 s | 0.42 s |
+| From a sentence's end to the next one's start, MCI's own time aside | 8.5 ms | 5.5 ms |
+| First reply's clip saved | 4.7 s | 1.0 s |
+| Second reply's clip saved | 14.5 s | 1.7 s |
+
+A text that is not a reply, such as a document `keryx say` reads aloud, is synthesized two minutes ahead at
+most, so its length does not decide how much memory the daemon takes.
 
 ## Loudness
 

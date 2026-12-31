@@ -28,7 +28,7 @@ Python packages.
    spoken as written; anything longer goes to a local Ollama model (`gemma3:4b`), which
    rewrites it as one or two sentences.
 3. **Speak.** Kokoro-82M turns each sentence into audio on the GPU (CPU if there is none),
-   up to two sentences ahead of playback.
+   as soon as its words are ready; only the playing waits its turn.
 4. **Play.** A long-lived PowerShell process plays each WAV on the Windows side.
 
 It also speaks permission prompts ("I need your permission to use Bash"). A new prompt never cuts
