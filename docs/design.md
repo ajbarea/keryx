@@ -141,18 +141,20 @@ from its folder, so the player warns at start when `audio_dir` is that long.
 Each reply is synthesized whole as soon as its words are ready, and its audio waits in memory (about 6 MB
 a minute). Until 0.15.0 synthesis stopped a few sentences ahead of playback, so a reply behind another
 one got its [clip](reply-clips.md) only when its turn to speak came, and klepsydra's play button spoke the
-reply before it. Only the next two sentences are written to the Windows drive: a write there costs
+reply before it. Only the next few sentences (two waiting, one in hand) are written to the Windows drive: a write there costs
 milliseconds that would lengthen the pause between sentences. The volume is read again as each clip starts,
-and a clip written before a change is written once more. Measured 2026-12-31 on the GPU, with two
-five-sentence replies sent together, three times, and a player that makes no sound and lasts as long as each
-clip (the PC had no sound device then):
+and a clip written before a change is written once more. The clip and its mark are written on a thread of
+their own, since each takes the Windows drive about a tenth of a second. Measured 2026-12-31 on the GPU, the two versions turn
+about on a busy PC, six times each, with two five-sentence replies sent together and a player that makes no
+sound and lasts as long as each clip (the PC had no sound device then). The first two rows differ by less
+than the runs do:
 
 | Median | Before | Now |
 | --- | --- | --- |
-| First sentence starts | 0.45 s | 0.42 s |
-| From a sentence's end to the next one's start, MCI's own time aside | 8.5 ms | 5.5 ms |
-| First reply's clip saved | 4.7 s | 1.0 s |
-| Second reply's clip saved | 14.5 s | 1.7 s |
+| First sentence starts | 0.53 s (0.40 to 0.63) | 0.48 s (0.30 to 0.66) |
+| From a sentence's end to the next one's start, MCI's own time aside | 8.4 ms (4 to 40) | 7.1 ms (5 to 34) |
+| First reply's clip saved | 5.1 s | 1.7 s |
+| Second reply's clip saved | 14.8 s | 2.5 s |
 
 A text that is not a reply, such as a document `keryx say` reads aloud, is synthesized two minutes ahead at
 most, so its length does not decide how much memory the daemon takes.

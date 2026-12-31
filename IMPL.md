@@ -6,7 +6,9 @@
   A reply is synthesized whole at once and its clip saved, with a mark beside it that names the reply; only the
   playing waits its turn. `docs/reply-clips.md` is the contract klepsydra reads.
 - **Done**: contract, `replies.py` (mark, order, prune by session), `speaker.py` (`_synth_loop` → `_lay_loop` →
-  `_play_loop`), tests, measurements in `docs/design.md`.
+  `_play_loop`), tests, measurements in `docs/design.md`. A mark with no `bytes` is written as soon as keryx has the
+  reply, so a card can say its voice is on its way; all writes are on one thread of their own.
+- **r1** (fresh Opus): 0 Blocking, 1 Should-fix (a long notice's audio was all held to its end), 2 Nits (docs); fixed.
 - **Next**: review until a round is clean, merge. Then #174 keeps every reply as Opus in `replies/<session id>/<mark>.opus`.
 - **Verify**: `make lint`, `make test`. The gap between sentences through MCI itself is not measured: the PC had no
   sound device on 2026-12-31.

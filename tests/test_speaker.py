@@ -1,6 +1,7 @@
 import dataclasses
 import threading
 import time
+import weakref
 
 import numpy as np
 import pytest
@@ -1017,6 +1018,29 @@ def test_a_long_text_is_not_all_held_in_memory(tmp_path):
     assert list(sp.spoken)[-1] == "After it.", "a cut text gives way at once"
     assert len(voice.voices) == made + 1
     sp.close()
+
+
+def test_a_long_text_does_not_hold_the_audio_it_has_played(tmp_path):
+    made: list[weakref.ref] = []
+    held: list[int] = []
+
+    class Watched(CountingVoice):
+        def synth(self, text, voice=None):
+            audio, rate = super().synth(text, voice)
+            made.append(weakref.ref(audio))
+            return audio, rate
+
+    class Counting(FakePlayer):
+        def play(self, wav, seconds, interrupt):
+            held.append(sum(ref() is not None for ref in made))
+            super().play(wav, seconds, interrupt)
+
+    sp = Speaker(lambda t: t, Watched(seconds=30), Counting(), tmp_path)
+    sp.submit(Utterance(" ".join(f"S{n}." for n in range(40)), kind="notice"))
+    wait_idle(sp, 20)
+    sp.close()
+    assert len(made) == 40
+    assert max(held) <= 10, "about two minutes of it, not twenty"
 
 
 def test_a_long_text_is_said_to_its_end(tmp_path):

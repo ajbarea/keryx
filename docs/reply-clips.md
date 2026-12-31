@@ -35,7 +35,7 @@ The **mark** is made from the reply's text as the agent wrote it (`last_assistan
 3. Put U+FFFD in place of each surrogate that stands alone.
 4. Take the SHA-256 of that as UTF-8, and keep the first 32 hex digits.
 
-A reader that keeps a reply cut to 8,000 characters can make the mark as well. Two replies with the same text have the same mark.
+A reader that keeps only the first 8,000 characters of a reply can make the mark too, unless more than half of them are white space: with fewer than 4,000 left it cannot tell, and goes by the times. Two replies with the same text have the same mark.
 
 | Text | Mark |
 | --- | --- |
@@ -43,7 +43,7 @@ A reader that keeps a reply cut to 8,000 characters can make the mark as well. T
 | ``Tests pass.\n\n- `café` ☕ is\tfixed\n`` | `8680a91da765cb6f51554668b2452e05` |
 | `ab ` 4,000 times | `01e924b307eb7d8d58ca3576a2709b80` |
 
-A clip and its mark are two files, so they change one after the other: the mark first. **A mark says what the clip beside it holds only when `bytes` is that clip's size.** When it is not, the clip is an earlier reply's, or was written by an older keryx, which writes no mark: treat it as a clip with no mark.
+A clip and its mark are two files, so they change one after the other: the mark first. **A mark says what the clip beside it holds only when `bytes` is that clip's size.** When it is not, the clip is an earlier reply's, or was written by an older keryx, which writes no mark: treat it as a clip with no mark. That can last until the session's next reply: a clip another program holds open against replacing stays behind its new mark.
 
 An older reply never takes a newer one's place: keryx leaves both files alone when the mark there has a later `at` (one ahead of the clock does not count).
 

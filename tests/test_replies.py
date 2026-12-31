@@ -343,6 +343,19 @@ def test_the_speaker_keeps_a_whole_reply_without_its_repo_name(speaker):
     assert rec.saved == [(S1, 2)], "two sentences, the announcement left out"
 
 
+def test_closing_the_speaker_finishes_the_clip_being_written(klepsydra, tmp_path, monkeypatch):
+    from keryx import replies
+
+    write = replies.write_wav
+    monkeypatch.setattr(replies, "write_wav", lambda *a: (time.sleep(0.3), write(*a)))
+    clips = ReplyClips(replies_dir(klepsydra / "fleet"))
+    sp = Speaker(lambda t: t, FakeVoice(), FakePlayer(), tmp_path, replies=clips)
+    sp.submit(Utterance("Done.", session=S1))
+    wait_idle(sp)
+    sp.close()
+    assert files(klepsydra / "replies") == both(S1)
+
+
 def test_a_notice_or_a_replay_is_not_kept(speaker):
     sp, rec = speaker()
     sp.submit(Utterance("Needs your approval.", kind="notice", session=S1))

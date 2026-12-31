@@ -323,7 +323,9 @@ class Speaker:
                 for sentence in sentences:
                     if not self._room(utt) or utt.cancelled.is_set():
                         break
-                    if (audio := self._clip(utt, sentence)) is not None:
+                    audio = self._clip(utt, sentence)
+                    # A notice's audio is not held to the end of its text.
+                    if audio is not None and utt.kind == "reply":
                         said.append(audio)
                 self._keep(utt, said)
             except Exception:
