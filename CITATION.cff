@@ -7,7 +7,7 @@ abstract: >-
   two sentences about what happened and what Claude needs from you, and Kokoro-82M
   speaks them. Everything runs locally and costs no tokens.
 type: software
-version: 0.15.0
+version: 0.16.0
 date-released: "2026-12-31"
 doi: 10.5281/zenodo.23327640
 identifiers:
