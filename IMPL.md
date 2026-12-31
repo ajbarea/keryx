@@ -23,7 +23,9 @@
   without a test). Left, put right by the next daemon: a session folder put back while the daemon runs is not counted.
 - **After the merge** (branch fix/ahead-order): replies from a clock that ran ahead got the time of the reply just kept,
   so after a restart the order of the folders on the disk said which went first, and a test failed on one CI machine.
-  They get a second less now.
+  They get a second less now. A fresh Opus reader (a6ff75f): code clean, 3 Nits. Left: after a restart such replies lose
+  their order across sessions among themselves; they are given the new time only once the limit is passed, so until
+  then they count as the newest.
 - #180's round 3 nits are here too: the summarizer holds up the exit 5 s at most, no audio outlives its synthesis.
 - **Verify**: `uv run pytest tests/test_history.py` (the delete's matrix: kind x name x listed, place x limit; a kill before each system call). Seen on a real
   Windows folder: 400 replies over a limit of 100, a file held open by PowerShell.
