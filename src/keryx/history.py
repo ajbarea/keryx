@@ -250,17 +250,20 @@ class ReplyHistory:
                 self._stuck -= {(name, mark) for mark in doomed.get(name, [])}
 
     def _not_ahead(self, replies: int, name: str, one: Session, now: float) -> None:
-        """Give session `name`'s replies from after `now` that time: a clock that ran ahead and was
-        put right would else have its replies stay, and every one said since go first."""
+        """Give session `name`'s replies from after `now` the time a second before it: a clock that
+        ran ahead and was put right would else have its replies stay, and every one said since go
+        first. At `now` itself the next daemon could not tell them from the reply just kept; WSL
+        keeps whole seconds on a Windows drive."""
         ahead = [e for e in one.entries.values() if e["at"] > now]
         if not ahead:
             return
         one.told = False
+        before = round(now - 1, 3)
         with contextlib.suppress(OSError), _folder(name, replies) as folder:
             for e in ahead:
-                e["at"] = now
+                e["at"] = before
                 if _regular(folder, file := f"{e['mark']}.opus"):
-                    os.utime(file, (now, now), dir_fd=folder, follow_symlinks=False)
+                    os.utime(file, (before, before), dir_fd=folder, follow_symlinks=False)
 
     def _total(self) -> int:
         assert self._sessions is not None
