@@ -1,0 +1,7 @@
+# The tests CI may skip, and why. Any other skip fails its run (ci_skips.py says how to write one).
+# Make the test run before you add it here.
+
+[[skip]]
+test = "tests/test_player.py"
+reason = "needs Windows PowerShell from WSL"
+why = "the runner is plain Linux; make test in WSL plays a clip through Windows"

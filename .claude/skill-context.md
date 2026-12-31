@@ -33,7 +33,8 @@ Repo-specific facts the techne skills read. Logic lives in the skills; only fact
 ### Phase 2 — Test
 
 - `make test` → pytest with coverage. Two tests download the Kokoro model (about 350 MB
-  each) and load it on the CPU (#141), so they fail without network.
+  each) and load it on the CPU (#141), so they fail without network. In CI, a skip that
+  `tests/ci-skips.toml` does not name fails the run (`tests/ci_skips.py`, a copy of techne's).
 
 ### Phase 3 — Mod
 
