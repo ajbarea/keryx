@@ -19,10 +19,13 @@
   open, so an older one went too early; a folder that failed to open once was not counted), 6 Nits. All fixed: a folder is
   looked at again just before its index is written, and what could not be read is tried at every reply. Left: a
   user who deletes only an `index.json` gets it back with that session's next reply.
+- **r3** (fresh Opus, 4453def): clean, 4 Nits. Two fixed (a delete by the user in the same instant as a save; three guards
+  without a test). Left, both put right by the next daemon at the latest: a session folder put back while the
+  daemon runs is not counted; after a clock that ran ahead, its replies lose their order across sessions.
 - #180's round 3 nits are here too: the summarizer holds up the exit 5 s at most, no audio outlives its synthesis.
 - **Verify**: `uv run pytest tests/test_history.py` (the delete's matrix: kind x name x listed, place x limit; a kill before each system call). Seen on a real
   Windows folder: 400 replies over a limit of 100, a file held open by PowerShell.
-- **Next**: review until clean (it deletes). Phone Safari is not tried.
+- **Next**: merge, after ajbarea/klepsydra#1293 and #1296 (klepsydra's CI compares its settings with keryx's main). Phone Safari is not tried.
 
 ## Branch feat/clip-ready-173: a reply's clip is ready before its turn to speak (#173)
 

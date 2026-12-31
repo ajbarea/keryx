@@ -138,7 +138,7 @@ class ReplyHistory:
         one.told = False
         with _folder(session, replies) as folder:
             _put(folder, f"{entry['mark']}.opus", sound, entry["at"])
-            one.stamp = os.fstat(folder).st_mtime_ns
+            _stamp(one, folder)
         self._add(one, entry)
         self._stuck.discard((session, entry["mark"]))
 
@@ -286,10 +286,7 @@ class ReplyHistory:
                     self._stuck.discard((name, mark))
                 except OSError as exc:
                     log.debug("could not delete a reply of %s's: %s", name, exc)
-            one.stamp = os.fstat(folder).st_mtime_ns
-            # One that went since the folder was looked at: that time would hide it for good.
-            if not {f"{mark}.opus" for mark in one.entries} <= set(os.listdir(folder)):
-                one.stamp, one.told = 0, False
+            _stamp(one, folder)
         if one.told and not one.entries:
             self._sessions.pop(name, None)
             try:
@@ -321,6 +318,16 @@ def _folder(name: str | Path, within: int | None) -> Generator[int]:
         yield fd
     finally:
         os.close(fd)
+
+
+def _stamp(one: Session, folder: int) -> None:
+    """Take the time of the open `folder` after a change of keryx's own. That would hide a file
+    somebody else deleted since the last look: with one gone, the folder is read again."""
+    stamp = os.fstat(folder).st_mtime_ns
+    if {f"{mark}.opus" for mark in one.entries} <= set(os.listdir(folder)):
+        one.stamp = stamp
+    else:
+        one.stamp, one.told = 0, False
 
 
 def _put(folder: int, name: str, data: bytes, at: float | None = None) -> None:

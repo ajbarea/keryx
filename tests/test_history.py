@@ -607,6 +607,8 @@ def test_what_the_index_says_of_a_file_outlives_the_daemon(replies, small, cut):
     [
         ({}, {"voice": "am_puck", "seconds": 0.1}),
         ({"bytes": 99}, {}),
+        ({"at": 2.5}, {}),
+        ({"at": 0.5}, {}),
         ({"voice": 7}, {"seconds": 0.1}),
         ({"seconds": float("inf")}, {"voice": "am_puck"}),
         ({"seconds": float("nan")}, {"voice": "am_puck"}),
@@ -766,6 +768,90 @@ def test_a_reply_the_user_deletes_as_the_index_is_written_is_noticed(replies, sm
     assert [e["at"] for e in index(replies)] == [1, 3]
     h.keep(S2, [tone(0.1)], "Five.", 5)
     assert [e["at"] for e in index(replies)] == [1, 3], "four fit, and there are four"
+
+
+def test_a_reply_the_user_deletes_as_another_is_saved_costs_no_older_one(
+    replies, small, monkeypatch
+):
+    h = kept(replies, 400)
+    h.keep(S2, [tone(0.1)], "Oldest.", 1)
+    for at in (2, 3, 4):
+        h.keep(S1, [tone(0.1)], f"Reply {at}.", at)
+    put = history._put
+
+    def as_it_is_saved(folder, name, data, at=None):
+        put(folder, name, data, at)
+        (replies / S1 / f"{mark_of('Reply 3.')}.opus").unlink(missing_ok=True)
+
+    monkeypatch.setattr(history, "_put", as_it_is_saved)
+    h.keep(S1, [tone(0.1)], "Reply 5.", 5)
+    monkeypatch.setattr(history, "_put", put)
+    assert [e["at"] for e in index(replies, S2)] == [1], "four fit, and there are four"
+    assert [e["at"] for e in index(replies)] == [2, 4, 5]
+
+
+def test_a_reply_saved_where_the_folder_cannot_be_listed_counts_from_the_next_one_on(
+    replies, small, monkeypatch
+):
+    h = kept(replies, 200)
+    h.keep(S1, [tone(0.1)], "One.", 1)
+    listdir = os.listdir
+
+    def fails(*a):
+        raise OSError(5, "I/O error")
+
+    monkeypatch.setattr(os, "listdir", fails)
+    h.keep(S1, [tone(0.1)], "Two.", 2)
+    monkeypatch.setattr(os, "listdir", listdir)
+    h.keep(S2, [tone(0.1)], "Three.", 3)
+    assert [e["at"] for e in index(replies)] == [2]
+    assert [e["at"] for e in index(replies, S2)] == [3]
+
+
+def test_what_took_a_replys_name_gets_no_new_time(replies, small, monkeypatch):
+    now = round(time.time())
+    h = kept(replies, 200)
+    h.keep(S1, [tone(0.1)], "Ahead.", now + 9000)
+    h.keep(S3, [tone(0.1)], "Before.", now - 60)
+    theirs = replies / S1 / f"{mark_of('Ahead.')}.opus"
+    not_ahead = h._not_ahead
+
+    def swapped(folders, name, one, at):
+        if name == S1:
+            theirs.unlink()
+            theirs.mkdir()
+            os.utime(theirs, (77, 77))
+        not_ahead(folders, name, one, at)
+
+    monkeypatch.setattr(h, "_not_ahead", swapped)
+    h.keep(S2, [tone(0.1)], "Now.", now)
+    assert theirs.is_dir() and theirs.stat().st_mtime == 77
+
+
+def test_one_that_waits_to_be_deleted_goes_though_its_folder_was_unreadable_meanwhile(
+    replies, small, monkeypatch
+):
+    h = kept(replies, 200)
+    h.keep(S1, [tone(0.1)], "One.", 1)
+    one, unlink, open_ = replies / S1 / f"{mark_of('One.')}.opus", os.unlink, os.open
+    monkeypatch.setattr(os, "unlink", refused(one.name, unlink))
+    for at in (2, 3):
+        h.keep(S2, [tone(0.1)], f"Reply {at}.", at)
+    monkeypatch.setattr(os, "unlink", unlink)
+
+    def full(path, *a, **k):
+        if path == S1:
+            raise OSError(24, "Too many open files")
+        return open_(path, *a, **k)
+
+    monkeypatch.setattr(os, "open", full)
+    (replies / S1 / "notes.txt").write_bytes(b"x")
+    h.keep(S2, [tone(0.1)], "Reply 3.", 4)
+    monkeypatch.setattr(os, "open", open_)
+    assert one.exists() and (S1, mark_of("One.")) in h._stuck
+    h._limit = 10**9
+    h.keep(S2, [tone(0.1)], "Reply 3.", 5)
+    assert not one.exists(), "it was given up for good, though there is room again"
 
 
 def test_a_first_look_that_fails_is_taken_again(replies, small, monkeypatch):
