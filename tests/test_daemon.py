@@ -22,7 +22,7 @@ def _own_config(tmp_path, monkeypatch):
 class FakeSpeaker:
     def __init__(self):
         self.submitted = []
-        self.stopped = []
+        self.stopped = 0
         self.claimed = []
         self.closed = False
         self.fail_render = False
@@ -30,9 +30,8 @@ class FakeSpeaker:
     def submit(self, utt):
         self.submitted.append(utt)
 
-    def stop(self, session=None, terminal=""):
-        self.stopped.append(session)
-        self.stopped_terminals = [*getattr(self, "stopped_terminals", []), terminal]
+    def stop(self):
+        self.stopped += 1
 
     def claim(self, holder, source, voice=None, face=None):
         self.claimed.append((holder, source, voice) if voice else (holder, source))
@@ -87,8 +86,8 @@ def test_a_bad_voice_is_refused_not_fatal(bad):
 
 def test_a_prompt_and_a_session_start_claim_the_terminals_voice():
     sp = FakeSpeaker()
-    handle({"op": "stop", "session": "s1", "prompt": "p", "terminal": "9:1", "source": "r"}, sp)
-    handle({"op": "stop", "session": "s3", "source": "r"}, sp)  # outside a terminal
+    handle({"op": "prompt", "session": "s1", "terminal": "9:1", "source": "r"}, sp)
+    handle({"op": "prompt", "session": "s3", "source": "r"}, sp)  # outside a terminal
     handle({"op": "warm", "session": "s2", "terminal": "8:1", "source": "q"}, sp, None)
     assert sp.claimed == [("9:1", "r"), ("s3", "r"), ("8:1", "q")]
 
@@ -107,7 +106,7 @@ def test_claim_with_requested_voice():
         None,
     )
     handle(
-        {"op": "stop", "session": "s2", "terminal": "9:2", "source": "r", "voice": "am_michael"},
+        {"op": "prompt", "session": "s2", "terminal": "9:2", "source": "r", "voice": "am_michael"},
         sp,
     )
     assert sp.claimed == [("9:1", "r", "bf_alice"), ("9:2", "r", "am_michael")]
@@ -192,29 +191,61 @@ def test_handle_rejects_empty_text_and_unknown_ops():
     assert sp.submitted == []
 
 
-def test_handle_stop_with_and_without_session():
+def test_only_an_asked_for_stop_cuts_speech():
     sp = FakeSpeaker()
-    handle({"op": "stop", "session": "s1"}, sp)
-    handle({"op": "stop"}, sp)
-    assert sp.stopped == ["s1", None]
+    assert handle({"op": "prompt", "session": "s1", "source": "r", "warm": True}, sp) == {
+        "ok": True
+    }
+    assert sp.stopped == 0
+    assert handle({"op": "stop"}, sp) == {"ok": True}
+    assert sp.stopped == 1
 
 
-def test_a_stop_names_its_terminal_so_speech_left_by_an_old_session_is_cut():
-    sp = FakeSpeaker()
-    handle({"op": "stop", "session": "new", "terminal": "9:1"}, sp)
-    assert (sp.stopped, sp.stopped_terminals) == (["new"], ["9:1"])
+@pytest.mark.parametrize("held_back", [{"prompt": "p1", "warm": True}, {"interrupt": False}])
+def test_a_prompt_from_an_older_keryxs_hook_cuts_nothing(held_back):
+    from keryx import daemon
 
-
-def test_stop_with_warm_loads_the_summarizer():
     sp = FakeSpeaker()
     warmed = threading.Event()
-    handle({"op": "stop", "session": "s", "warm": True}, sp, warmed.set)
+    old = daemon.current(
+        {"op": "stop", "session": "s", "terminal": "9:1", "source": "", **held_back}
+    )
+    assert isinstance(old, dict)
+    # The log names it a prompt too, so a reader does not take it for a cut.
+    assert daemon.request_summary(old) == "prompt  0 chars session=s"
+    assert handle(old, sp, warmed.set) == {"ok": True}
+    assert sp.stopped == 0 and sp.claimed == [("9:1", "")]
+    assert warmed.wait(2 if "warm" in held_back else 0.1) is ("warm" in held_back)
+
+
+def test_only_a_stop_that_names_a_session_is_an_older_hooks_prompt():
+    from keryx.daemon import current
+
+    assert current({"op": "stop", "session": "s"}) == {"op": "prompt", "session": "s"}  # 0.1.0
+    for other in ({"op": "stop"}, {"op": "say", "session": "s"}, ["stop"], None):
+        assert current(other) == other
+
+
+def test_a_running_daemon_takes_an_older_hooks_stop_for_a_prompt(tmp_path):
+    sock = tmp_path / "k.sock"
+    sp, t = start_daemon(sock, idle_exit=30)
+    client.send({"op": "stop", "session": "s", "terminal": "9:1", "source": "r"}, sock)
+    assert sp.stopped == 0
+    client.send({"op": "stop"}, sock)
+    assert sp.stopped == 1
+    client.send({"op": "quit"}, sock)
+    t.join(3)
+
+
+def test_a_prompt_with_warm_loads_the_summarizer():
+    warmed = threading.Event()
+    handle({"op": "prompt", "session": "s", "warm": True}, FakeSpeaker(), warmed.set)
     assert warmed.wait(2)
 
 
-def test_stop_without_warm_flag_does_not_warm():
+def test_a_replay_phrases_prompt_does_not_warm():
     warmed = threading.Event()
-    handle({"op": "stop"}, FakeSpeaker(), warmed.set)
+    handle({"op": "prompt", "session": "s"}, FakeSpeaker(), warmed.set)
     assert not warmed.wait(0.1)
 
 
@@ -234,7 +265,7 @@ def test_warm_from_a_newer_version_retires_the_daemon_without_warming():
     sp = FakeSpeaker()
     reply = handle({"op": "warm", "version": "999.0.0"}, sp, warmed.set)
     assert reply["quit"] is True
-    assert sp.stopped == [None]
+    assert sp.stopped == 1
     assert not warmed.wait(0.1)
 
 
@@ -391,7 +422,7 @@ def test_quit_stops_speech_and_exits(tmp_path):
     t.join(2)
     assert not t.is_alive()
     assert not sock.exists()
-    assert sp.stopped == [None, None]  # the quit op, then the exit cleanup
+    assert sp.stopped == 2  # the quit op, then the exit cleanup
     assert sp.closed
 
 
@@ -406,26 +437,12 @@ def test_exit_cleanup_deletes_only_keryx_slot_files(tmp_path, monkeypatch):
     assert sorted(p.name for p in audio.iterdir()) == ["0.wav", "song.wav"]
 
 
-def test_a_reply_older_than_the_sessions_latest_prompt_is_dropped():
+def test_a_reply_that_lands_after_the_next_prompt_is_spoken():
     sp = FakeSpeaker()
-    latest: dict[str, str] = {}
-
-    def say(text, prompt):
-        return handle(
-            {"op": "say", "text": text, "session": "s", "prompt": prompt}, sp, None, latest
-        )
-
-    handle({"op": "stop", "session": "s", "prompt": "p1"}, sp, None, latest)
-    assert say("Turn one.", "p1") == {"ok": True}
-    handle({"op": "stop", "session": "s", "prompt": "p2"}, sp, None, latest)
-    assert say("Turn one, late.", "p1")["dropped"] == "stale"
-    assert [u.text for u in sp.submitted] == ["Turn one."]
-
-
-def test_a_reply_with_no_prompt_history_is_spoken():
-    sp = FakeSpeaker()
-    handle({"op": "say", "text": "Hi.", "session": "new", "prompt": "p7"}, sp, None, {})
-    assert len(sp.submitted) == 1
+    handle({"op": "prompt", "session": "s", "source": "r"}, sp)
+    handle({"op": "prompt", "session": "s", "source": "r"}, sp)
+    assert handle({"op": "say", "text": "Turn one, late.", "session": "s"}, sp) == {"ok": True}
+    assert [u.text for u in sp.submitted] == ["Turn one, late."]
 
 
 def test_again_replays_the_terminals_last_line():
@@ -436,14 +453,6 @@ def test_again_replays_the_terminals_last_line():
     }
     assert handle({"op": "again", "session": "s"}, sp)["replayed"] is False
     assert sp.replays == ["9:1", "s"]
-
-
-def test_a_stop_that_does_not_interrupt_still_records_the_prompt():
-    sp = FakeSpeaker()
-    latest = {}
-    handle({"op": "stop", "session": "s", "prompt": "p2", "interrupt": False}, sp, None, latest)
-    assert sp.stopped == []
-    assert latest == {"s": "p2"}
 
 
 @pytest.fixture
@@ -975,7 +984,7 @@ def test_build_speaker_with_keep_alive_zero_skips_prompt_warm_up(tmp_path, monke
         Config(keep_alive="0", distinct_voices=False, audio_dir=str(tmp_path / "audio"))
     )
     assert warm is None
-    handle({"op": "stop", "warm": True}, FakeSpeaker(), warm)
+    handle({"op": "prompt", "warm": True}, FakeSpeaker(), warm)
     handle({"op": "warm"}, FakeSpeaker(), warm)
     assert warmed == []
 

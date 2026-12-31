@@ -62,7 +62,7 @@ def test_stop_event_spawns_daemon_if_needed(monkeypatch, sent):
 def test_prompt_submit_spawns_so_the_voice_loads_early(monkeypatch, sent):
     assert run_hook(monkeypatch, {"hook_event_name": "UserPromptSubmit", "session_id": "s"}) == 0
     assert sent["spawn"] == [
-        {"op": "stop", "session": "s", "prompt": "", "terminal": "", "source": "", "warm": True}
+        {"op": "prompt", "session": "s", "terminal": "", "source": "", "warm": True}
     ]
 
 
@@ -106,10 +106,9 @@ def test_agy_replay_with_nothing_to_say_again_reaches_the_model(monkeypatch, sen
     monkeypatch.setattr(client, "send", lambda req, *a, **k: {"replayed": False})
     assert run_hook(monkeypatch, agy_pre_invocation(0)) == 0
     assert capsys.readouterr().out == ""
-    # The model answers: the prompt is recorded and speech cut, as replay-hook does.
+    # The model answers: the summarizer loads, as replay-hook does.
     (req,) = sent["spawn"]
-    assert req["op"] == "stop" and "interrupt" not in req
-    assert req["prompt"] == ""  # agy payloads carry no prompt_id
+    assert req["op"] == "prompt"
     assert req["warm"] is True
 
 
@@ -1102,6 +1101,34 @@ def test_a_truncated_daemon_reply_lets_claude_answer(monkeypatch, capsys):
     assert capsys.readouterr().out == ""
 
 
+def test_stop_says_what_it_did(monkeypatch, capsys):
+    sent = []
+    monkeypatch.setattr(client, "send", lambda req, *a, **k: sent.append(req) or {"ok": True})
+    assert cli.main(["stop"]) == 0
+    assert sent == [{"op": "stop"}]
+    assert capsys.readouterr().out == "speech stopped\n"
+
+
+@pytest.mark.parametrize(
+    ("failure", "code", "said"),
+    [
+        (FileNotFoundError(), 0, "keryx is not running"),
+        (ConnectionRefusedError(), 0, "keryx is not running"),
+        (TimeoutError(), 0, "keryx is busy; speech stops as soon as it is free"),
+        (PermissionError("denied"), 1, "could not reach keryx: denied"),
+        (json.JSONDecodeError("Expecting value", "", 0), 1, "could not reach keryx: Expecting"),
+    ],
+)
+def test_a_stop_that_gets_no_answer_says_why(monkeypatch, capsys, failure, code, said):
+    def send(req, *a, **k):
+        raise failure
+
+    monkeypatch.setattr(client, "send", send)
+    assert cli.main(["stop"]) == code
+    printed = capsys.readouterr()
+    assert (printed.err if code else printed.out).startswith(said)
+
+
 def test_a_truncated_daemon_reply_does_not_fail_the_other_commands(monkeypatch, capsys):
     def send(req, *a, **k):
         raise json.JSONDecodeError("Expecting value", "", 0)
@@ -1115,13 +1142,12 @@ def test_a_truncated_daemon_reply_does_not_fail_the_other_commands(monkeypatch, 
     assert cli.main(["hook"]) == 0
 
 
-def test_a_replay_nobody_answers_sends_the_prompt_the_stop_request_held_back(monkeypatch, capsys):
+def test_a_replay_nobody_answers_sends_the_prompts_full_request(monkeypatch, capsys):
     rc, sent = run_replay(monkeypatch, "say that again", {"ok": True, "replayed": False})
     assert rc == 0
-    again, stop = sent
+    again, prompt = sent
     assert again["op"] == "again"
-    assert stop["op"] == "stop" and stop["session"] == "s" and stop["warm"] is True
-    assert "interrupt" not in stop and "prompt" in stop
+    assert prompt["op"] == "prompt" and prompt["session"] == "s" and prompt["warm"] is True
 
 
 def test_an_answered_replay_sends_no_prompt_to_record(monkeypatch, capsys):

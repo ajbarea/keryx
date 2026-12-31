@@ -49,7 +49,7 @@ speaking in about 1 to 2 seconds.
 ## `/keryx` is an unknown command
 
 `/keryx` is a mod command and needs Claude Code 2.1.287 or later. On an older version, run
-`keryx on`, `keryx off`, `keryx again` or `keryx status` in a shell.
+`keryx on`, `keryx off`, `keryx stop`, `keryx again` or `keryx status` in a shell.
 
 ## Ollama is not reachable
 

@@ -57,7 +57,7 @@ class Voices(Protocol):
 
 class SpeechQueue(Protocol):
     def submit(self, utt: Utterance) -> None: ...
-    def stop(self, session: str | None = None, terminal: str = "") -> None: ...
+    def stop(self) -> None: ...
     def claim(
         self, holder: str, source: str, voice: str | None = None, face: str | None = None
     ) -> VoiceSpec | None: ...
@@ -79,10 +79,10 @@ class Utterance:
     cancelled: threading.Event = field(default_factory=threading.Event)
     line: str | None = None  # the words to say, once shortened
     voice: VoiceSpec | None = None  # None: the configured voice
-    started: bool = False  # synthesis has begun
     heard: bool = False  # its first sentence has started playing
     announced: bool = False  # its source name was heard before the line
     always_announce: bool = False  # a replay repeats the name it was first heard with
+    replay: bool = False  # said before; only here because someone asked again
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,10 +176,9 @@ class Speaker:
         with self._synth_lock:
             return render_wav(text, path, spec, self._voice, self._pronounce)
 
-    def stop(self, session: str | None = None, terminal: str = "") -> None:
-        """Cancel queued and playing speech, for one session and its terminal, which a
-        `/clear` or a resume leaves speaking under the old session, or (None) for all."""
-        self._cancel(lambda u: session is None or _owned(u, session, terminal))
+    def stop(self) -> None:
+        """Cancel queued and playing speech."""
+        self._cancel(lambda u: True)
 
     def _cancel(self, doomed: Callable[[Utterance], bool]) -> None:
         with self._cond:
@@ -218,7 +217,6 @@ class Speaker:
                 return None
             utt = waiting.pop(0)
             if synth:
-                utt.started = True
                 self._synthesizing = True  # in the same lock as the pop, so quiet never flickers
             return utt
 
@@ -248,14 +246,20 @@ class Speaker:
             last = self._last.get(holder) if holder else None
             if last is None and not holder and self._last:
                 last = next(reversed(self._last.values()))
-        if last is None or not last.line:
-            return False
-        # Cut off what that session is saying now, so the replay is not heard after it.
-        # Speech not yet started, such as a reply new from the summarizer, was never heard
-        # and plays before the replay, which queues behind it.
-        self._cancel(lambda u: u.started and _owned(u, last.session, last.terminal))
-        self.submit(dataclasses.replace(last, cancelled=threading.Event()))
-        return True
+            if last is None or not last.line:
+                return False
+            # Cut off what that session is saying now, so the replay is not heard after it, and
+            # a waiting replay of the same line, so asking twice does not say it twice. Any other
+            # line still waiting, synthesized or not, plays first. One lock from reading the last
+            # line to here, so no new line can start in between and be cut.
+            self._cancel(
+                lambda u: (
+                    (u.heard or (u.replay and u.line == last.line))
+                    and _owned(u, last.session, last.terminal)
+                )
+            )
+            self.submit(dataclasses.replace(last, cancelled=threading.Event(), replay=True))
+            return True
 
     def _remember(self, utt: Utterance) -> None:
         """Record what `utt` is saying, as its first sentence starts: what was never heard
@@ -395,9 +399,9 @@ class Speaker:
         with self._cond:
             if announcement:
                 return utt.always_announce or utt.source != self._last_source
-        if not utt.heard:
-            utt.heard = True
-            self._remember(utt)
+            if not utt.heard:
+                utt.heard = True
+                self._remember(utt)
         return True
 
     @staticmethod

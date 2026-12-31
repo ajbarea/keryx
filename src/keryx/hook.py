@@ -61,7 +61,7 @@ def is_replay_event(event: dict, entrypoint: str) -> bool:
 def source_name(cwd: str) -> str:
     """The repo a session works in, by its main checkout's name (worktrees included).
 
-    Read from `.git` directly rather than through `git`, so a prompt's stop never waits on
+    Read from `.git` directly rather than through `git`, so a prompt never waits on
     a subprocess. A worktree's `.git` file names its git dir, whose `commondir` leads to
     the main checkout's `.git` (gitrepository-layout).
     """
@@ -212,7 +212,6 @@ def request_for(event: dict, entrypoint: str) -> dict | None:
             "kind": "reply",
             "text": text,
             "session": session,
-            "prompt": event.get("prompt_id", ""),
             "terminal": terminal_id(),
             "source": source_name(event.get("cwd", "")),
         }
@@ -238,17 +237,14 @@ def request_for(event: dict, entrypoint: str) -> dict | None:
 
 
 def prompt_request(event: dict, replay: bool = False, voice: str = "") -> dict:
-    """The `stop` request for a prompt: cut off the speech, record the prompt, load the model.
+    """The request for a prompt: hold the session's voice, and load the model for the reply.
 
-    A replay request holds back all three. The synchronous hook may answer it with a replay
-    the stop would cut off, and no turn follows an answered one, so its prompt is not the
-    session's latest and the summarizer has nothing to load for. When nothing is replayed,
-    Claude answers and that hook sends the full request. If that hook times out instead,
-    the reply to this prompt is dropped as stale; a rare loss, preferred to tracking prompt
-    order across asynchronous hooks.
+    It never cuts speech off. A replay request does not load the model: no turn follows an
+    answered replay. When nothing is replayed, Claude answers and the synchronous hook sends
+    the full request.
     """
     request = {
-        "op": "stop",
+        "op": "prompt",
         "session": event.get("session_id", ""),
         "terminal": terminal_id(),
         "source": source_name(event.get("cwd", "")),
@@ -257,8 +253,8 @@ def prompt_request(event: dict, replay: bool = False, voice: str = "") -> dict:
     if voice:
         request["voice"] = voice
     if replay:
-        return {**request, "interrupt": False}
-    return {**request, "prompt": event.get("prompt_id", ""), "warm": True}
+        return request
+    return {**request, "warm": True}
 
 
 def entrypoint() -> str:

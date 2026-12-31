@@ -1,13 +1,14 @@
 """The long-lived process: keeps Kokoro loaded and serves requests on a Unix socket.
 
 Requests are one JSON object per connection, answered with one JSON line:
-`{"op": "say", "text", "kind", "session", "prompt", "terminal", "source", "voice"}`,
+`{"op": "say", "text", "kind", "session", "terminal", "source", "voice"}`,
 `{"op": "render", "text", "path", "voice"}`,
-`{"op": "stop", "session", "prompt", "terminal", "source", "warm", "interrupt"}`,
+`{"op": "prompt", "session", "terminal", "source", "voice", "warm"}`, `{"op": "stop"}`,
 `{"op": "warm", "version", "session", "terminal", "source"}`, `{"op": "ping"}`,
 `{"op": "again", "terminal", "session"}`, `{"op": "set_voice", "voice", "terminal", "session"}`,
 `{"op": "quit"}`. `warm` and `ping` answer with the daemon's version; `again` answers whether
 there was a line to say again; `set_voice` answers whether a terminal was pinned to the voice.
+Only `stop` and `quit`, a newer keryx taking over, and a replay cut speech off; a `prompt` does not.
 """
 
 from __future__ import annotations
@@ -88,12 +89,9 @@ def handle(
     request: dict,
     speaker: SpeechQueue,
     warm: Callable[[], None] | None = None,
-    latest_prompt: dict[str, str] | None = None,
     status: Callable[[], dict] | None = None,
 ) -> dict:
-    """`latest_prompt` maps session to its newest prompt id, to drop replies that lost a race;
-    `status` supplies extra fields for the ping reply."""
-    latest = latest_prompt if latest_prompt is not None else {}
+    """`status` supplies extra fields for the ping reply."""
     op = request.get("op")
     if op == "ping":
         return {"ok": True, "pid": os.getpid(), "version": VERSION, **(status() if status else {})}
@@ -101,10 +99,10 @@ def handle(
         speaker.stop()
         return {"ok": True, "quit": True}
     if op == "stop":
-        if request.get("session") and request.get("prompt"):
-            latest[request["session"]] = request["prompt"]
-        if request.get("interrupt", True):
-            speaker.stop(request.get("session") or None, str(request.get("terminal") or ""))
+        speaker.stop()
+        return {"ok": True}
+    if op == "prompt":
+        # What is being said plays to its end, and what waits is still said.
         claim(request, speaker)
         # A prompt was just sent, so a reply is coming: load the summarizer meanwhile.
         if request.get("warm"):
@@ -142,11 +140,6 @@ def handle(
         text = str(request.get("text") or "")
         if not text.strip():
             return {"ok": False, "error": "empty text"}
-        # Hooks are async: a reply's hook can land after the next prompt's. That reply is
-        # stale and would talk over the new turn.
-        session, prompt = request.get("session"), request.get("prompt")
-        if session and prompt and latest.get(session, prompt) != prompt:
-            return {"ok": True, "dropped": "stale"}
         voice = None
         if request.get("terminal") or request.get("session"):
             voice = claim(request, speaker)
@@ -418,7 +411,6 @@ def _serve_locked(
         used = plain_address(cfg.ollama_host) if cfg.model else None
         return {"last_reply": state.get("last_reply"), "model": cfg.model, "ollama_host": used}
 
-    latest_prompt: dict[str, str] = {}
     try:
         # `keryx off` saves the setting, then sends quit. Saved before this check (even while
         # the voice loaded, with no socket to quit): exit here. Saved after it: the quit finds
@@ -445,9 +437,9 @@ def _serve_locked(
                 conn.settimeout(5)
                 request: object = None
                 try:
-                    request = json.loads(read_all(conn))
+                    request = current(json.loads(read_all(conn)))
                     reply = (
-                        handle(request, speaker, warm, latest_prompt, status)
+                        handle(request, speaker, warm, status)
                         if isinstance(request, dict)
                         else {"ok": False}
                     )
@@ -528,6 +520,15 @@ def remove_slots(audio_dir: Path) -> None:
                     os.unlink(name, dir_fd=folder)
     finally:
         os.close(folder)
+
+
+def current(request: object) -> object:
+    """`request` as this version's hooks send it. Hooks of 0.14.0 and older, still in use by
+    sessions that started before an update, send a prompt as a `stop` that names its session;
+    `keryx stop` names nothing."""
+    if isinstance(request, dict) and request.get("op") == "stop" and "session" in request:
+        return {**request, "op": "prompt"}
+    return request
 
 
 def request_summary(request: object) -> str:

@@ -31,8 +31,9 @@ Python packages.
    up to two sentences ahead of playback.
 4. **Play.** A long-lived PowerShell process plays each WAV on the Windows side.
 
-It also speaks permission prompts ("I need your permission to use Bash"), and stops talking
-when you send a new prompt. One daemon serves every Claude session that shares your
+It also speaks permission prompts ("I need your permission to use Bash"). A new prompt never cuts
+a line off: each line plays to its end, and the next one waits its turn. `/keryx stop` is there for
+quiet. One daemon serves every Claude session that shares your
 settings, so they never talk over each other; a line starts with the repo's name when it comes from a
 different repo than the last one.
 
@@ -71,12 +72,13 @@ speaking in about 1 to 2 seconds.
 | `/keryx off` | Stops speech, shuts the daemon down and unloads the summarizer, freeing about 4.4 GB of VRAM |
 | `/keryx on` | Turns speech back on; the next prompt starts the daemon |
 | `/keryx status` | Shows the settings, whether the daemon is running, and one line per setup check |
+| `/keryx stop` | Stops what is being said and what waits; later replies are spoken |
 | `/keryx again` | Says this terminal's last line again |
 | `/keryx:pronounce` | Teaches keryx how to say a word; Claude also uses it when you say "X should sound like Y" |
 
 `/keryx` is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) command (Claude Code
 2.1.287 or later): it runs at once, without a Claude turn, even while Claude is working. On an
-older Claude Code it is an unknown command; run `keryx on`, `off`, `again` or `status` in a shell.
+older Claude Code it is an unknown command; run `keryx on`, `off`, `stop`, `again` or `status` in a shell.
 
 Typing or dictating "say that again" (or "come again?", "I didn't catch that") replays the
 last line without sending the prompt to Claude. `keryx pronounce ajsoftworks AJ soft works`

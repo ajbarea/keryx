@@ -174,7 +174,7 @@ def test_a_reply_cut_off_while_it_is_synthesized_keeps_what_was_synthesized(spea
     )
     sp.submit(Utterance("reply", session=S1))
     assert player.started.wait(2)
-    sp.stop(S1)
+    sp.stop()
     player.release.set()
     wait_idle(sp)
     assert len(rec.saved) == 1 and rec.saved[0][0] == S1 and 0 < rec.saved[0][1] < 8, rec.saved
