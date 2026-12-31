@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from keryx import daemon
+from keryx.claim import claim_folder
 from keryx.config import Config, set_stored, socket_path
 from keryx.speaker import RING, slot_names
 
@@ -109,7 +110,7 @@ def test_only_a_dead_daemons_own_clips_go(kind, place, state, tmp_path, quiet_st
     # What a running daemon holds: the audio folder, and its own cache's lock.
     lock = daemon.daemon_lock()
     lock.parent.mkdir(parents=True, exist_ok=True)
-    playing = daemon.claim_audio_dir(audio) if state != "none" else None
+    playing = claim_folder("audio", audio) if state != "none" else None
     with lock.open("a+") as held:
         if state == "one with this cache":
             fcntl.flock(held, fcntl.LOCK_EX)
@@ -130,10 +131,11 @@ def other_daemon(audio: Path, cache: Path | None = None) -> subprocess.Popen:
     """A process that holds what a running daemon holds, with its own cache folder if named."""
     env = {**os.environ, **({"XDG_CACHE_HOME": str(cache)} if cache else {})}
     script = (
-        "import fcntl, sys, time; from pathlib import Path; from keryx import daemon, client\n"
+        "import fcntl, sys, time; from pathlib import Path; from keryx import client\n"
+        "from keryx.claim import claim_folder\n"
         "lock = client.daemon_lock(); lock.parent.mkdir(parents=True, exist_ok=True)\n"
         "held = lock.open('a+'); fcntl.flock(held, fcntl.LOCK_EX)\n"
-        "audio = daemon.claim_audio_dir(Path(sys.argv[1])); assert audio\n"
+        "audio = claim_folder('audio', Path(sys.argv[1])); assert audio\n"
         "print('ready', flush=True); time.sleep(60)\n"
     )
     process = subprocess.Popen(
@@ -201,11 +203,11 @@ def test_a_killed_daemons_clips_go_at_the_next_start(how, tmp_path, quiet_start)
 
 
 def test_the_folder_is_one_folder_however_a_windows_drive_spells_it(tmp_path):
-    held = daemon.claim_audio_dir(tmp_path / "Audio")
+    held = claim_folder("audio", tmp_path / "Audio")
     assert held is not None
-    assert daemon.claim_audio_dir(tmp_path / "audio") is None
+    assert claim_folder("audio", tmp_path / "audio") is None
     held.close()
-    again = daemon.claim_audio_dir(tmp_path / "audio")
+    again = claim_folder("audio", tmp_path / "audio")
     assert again is not None
     again.close()
 

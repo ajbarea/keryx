@@ -49,9 +49,9 @@ An older reply never takes a newer one's place: keryx leaves both files alone wh
 
 ## Every spoken reply
 
-`replies/<session id>/<mark>.opus` holds one reply, by its mark: the same sound as the clip (loudness, silences, a reply cut off), as Ogg Opus, mono, about 37 kb/s, 4.6 KB a second. Two replies of one session with the same text share a file, the newer one's sound.
+`replies/<session id>/<mark>.opus` holds one reply, by its mark: the same sound as the clip (loudness, silences, a reply cut off), as Ogg Opus, mono, about 37 kb/s, 4.6 KB a second. The file's own time is the reply's `at`. Two replies of one session with the same text share a file, the newer one's sound.
 
-`replies/<session id>/index.json` lists them, oldest first:
+`replies/<session id>/index.json` lists them for readers, oldest first. keryx goes by the files, so an index that is stale, broken or gone deletes nothing and is made again:
 
 ```json
 {"v": 1, "replies": [{"mark": "ed251864987c367e9641fbdc89c1d83e", "at": 1798700000.25, "voice": "af_bella", "seconds": 9.1, "bytes": 42011}]}
@@ -65,10 +65,10 @@ An older reply never takes a newer one's place: keryx leaves both files alone wh
 | `seconds` | float | How long it lasts. Absent likewise |
 | `bytes` | int | The file's size |
 
-- A reader offers what the index lists and nothing else. A file is there before the index names it, and leaves the index before it is deleted; still, treat one that is gone when asked for as not kept.
+- A reader offers what the index lists and nothing else. A file is there before the index names it, and leaves the index before it is deleted; still, treat one that is gone when asked for as not kept. An index that another program holds open is written at the next reply.
 - A reply is in the index a second or two after its clip: encoding takes about 45 ms for each second of speech, on a thread of its own, after the reply has been handed on to be played. The newest reply is in both places.
-- **Size:** `reply_history_mb` is the most they may take together, 500 by default: at 700 spoken replies a day, about two weeks. When a new one passes it, the oldest go first, whichever session they are from, and a folder left empty goes with its last file. `0` keeps no new ones and deletes none.
-- **What keryx deletes here:** only a regular file whose name is a mark and `.opus`, in a real folder (not a link) named by a session id, in a real `replies/`; its own `index.json` once that folder has no replies left, then the folder if nothing else is in it; and its own `tmp-<pid>-…` files over a minute old. Anything else stays, and keeps its folder.
+- **Size:** `reply_history_mb` is the most they may take together, 500 by default: at 700 spoken replies a day, about two weeks. When a new one passes it, the oldest go first, whichever session they are from, and a folder left empty goes with its last file. What is there is looked at before any goes, so replies you delete yourself count for nothing. One reply larger than the limit is not kept. `0` keeps no new ones and deletes none.
+- **What keryx deletes here:** only a regular file whose name is a mark and `.opus`, in a real folder (not a link) named by a session id, in a real `replies/`; its own `index.json` once that folder has no replies left, then the folder if nothing else is in it; and its own `tmp-<pid>-…` files over a minute old. Anything else stays, and keeps its folder. One daemon at a time writes and deletes here; a second one keeps none.
 - `keryx off` keeps them all. To remove them, run `keryx off`, delete the folders named by session ids in `replies/`, and run `keryx on` again (with `reply_history_mb` at `0` to keep no more).
 - Safari plays Ogg Opus [since 18.4](https://webkit.org/blog/16574/webkit-features-in-safari-18-4/).
 

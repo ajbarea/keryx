@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -17,6 +18,7 @@ from keryx.replies import mark_of, replies_dir
 
 S1 = "11111111-2222-3333-4444-555555555555"
 S2 = "66666666-7777-8888-9999-000000000000"
+S3 = "77777777-7777-8888-9999-000000000000"
 RATE = 24000
 
 
@@ -27,8 +29,15 @@ def replies(tmp_path):
 
 
 def kept(replies, limit=10**9):
-    """A ReplyHistory that writes before it returns."""
-    return ReplyHistory(replies_dir(replies.parent / "fleet"), limit, background=False)
+    """The history of a daemon that starts now, the one before it gone. It writes at once."""
+    for old in RUNNING:
+        if old._claim is not None:
+            old._claim.close()
+    RUNNING[:] = [ReplyHistory(replies_dir(replies.parent / "fleet"), limit, background=False)]
+    return RUNNING[0]
+
+
+RUNNING: list[ReplyHistory] = []
 
 
 def tone(seconds):
@@ -244,19 +253,10 @@ def test_only_keryxs_own_regular_files_are_deleted(replies, small, kind, name, l
     before = set(tree(replies.parent))
     kept(replies, 100).keep(S2, [tone(0.1)], "New.", 2000.0)
     own = NAMES[name] and kind in ("file", "hard link")
-    gone = before - set(tree(replies.parent))
-    want = {f"replies/{S1}/{name}"} if own else set()
-    if listed:
-        want.add(f"replies/{S1}/index.json")
+    want = {f"replies/{S1}/index.json"} if listed else set()  # it has no reply to name any more
     if own:
-        want.add(f"replies/{S1}")  # and its folder, with nothing left in it
-    # Litter is no reply: its folder's index is not looked at again for it, nor its folder.
-    if own and name != OWN and not listed:
-        want.discard(f"replies/{S1}")
-    # An index that names a reply whose file is not there is left as it is until its next reply.
-    if listed and not os.path.lexists(folder / OWN) and name != OWN:
-        want = {f"replies/{S1}/{name}"} if own else set()
-    assert gone == want
+        want |= {f"replies/{S1}/{name}", f"replies/{S1}"}  # and the folder with nothing left in it
+    assert before - set(tree(replies.parent)) == want
     assert os.path.lexists(replies / S2 / f"{mark_of('New.')}.opus")
 
 
@@ -302,7 +302,7 @@ def test_only_in_a_real_folder_of_a_session_and_only_over_the_limit(replies, sma
     os.utime(folder / OWN, (OLD, OLD))
     _file(replies.parent / "replies" / OWN)  # beside the folders, not in one
     kept(replies, limit).keep("99999999-2222-3333-4444-555555555555", [tone(0.1)], "New.", 2000.0)
-    over = 0 < limit < 200
+    over = limit == 100  # at 50 the new one alone is too much, and is not kept
     assert (folder / OWN).exists() == (not (own and over))
     assert (replies / OWN).exists()
 
@@ -321,15 +321,112 @@ def test_a_folder_swapped_for_a_link_while_it_runs_is_not_followed(replies, smal
     assert len(os.listdir(out)) == 2, "nor written into"
 
 
-def test_a_file_that_was_swapped_while_it_runs_is_left(replies, small):
+@pytest.mark.parametrize("kind", ["folder", "link", "dangling link", "fifo"])
+def test_a_file_that_was_swapped_just_before_its_delete_is_left(replies, small, monkeypatch, kind):
     h = kept(replies, 200)
     h.keep(S1, [tone(0.1)], "One.", 1)
     file = replies / S1 / f"{mark_of('One.')}.opus"
-    file.unlink()
-    file.mkdir()
+    write = h._write
+
+    def swapped(folder, name, doomed):
+        if doomed and not file.is_symlink() and file.is_file():
+            file.unlink()
+            KINDS[kind](file)
+        write(folder, name, doomed)
+
+    monkeypatch.setattr(h, "_write", swapped)
     for at in (2, 3, 4):
         h.keep(S2, [tone(0.1)], f"Reply {at}.", at)
-    assert file.is_dir()
+    assert os.path.lexists(file) and (file.is_symlink() or not file.is_file())
+
+
+def test_names_like_a_replys_are_not_listed_as_one(replies, small):
+    folder = replies / S1
+    folder.mkdir(parents=True)
+    for name, own in NAMES.items():
+        if not own:
+            _file(folder / name)
+    h = kept(replies, 200)
+    h.keep(S1, [tone(0.1)], "One.", 1)
+    h.keep(S1, [tone(0.1)], "Two.", 2)
+    assert [e["at"] for e in index(replies)] == [1, 2], "nor counted"
+
+
+def refused(name, call):
+    """`call`, of os, refusing `name` as Windows does while another program has the file open."""
+
+    def held(*a, **k):
+        if name in a:
+            raise PermissionError(13, "open in another program")
+        return call(*a, **k)
+
+    return held
+
+
+def test_one_that_waits_to_be_deleted_is_not_offered_again(replies, small, monkeypatch):
+    h = kept(replies, 200)
+    h.keep(S1, [tone(0.1)], "One.", 1)
+    file, unlink = replies / S1 / f"{mark_of('One.')}.opus", os.unlink
+    h.keep(S1, [tone(0.1)], "Two.", 2)
+    monkeypatch.setattr(os, "unlink", refused(file.name, unlink))
+    h.keep(S2, [tone(0.1)], "Three.", 3)
+    (replies / S1 / "notes.txt").write_text("somebody else changed the folder")
+    h.keep(S1, [tone(0.1)], "Four.", 4)
+    assert file.exists() and [e["at"] for e in index(replies)] == [4]
+    assert [e["at"] for e in index(replies, S2)] == [3]
+    monkeypatch.setattr(os, "unlink", unlink)
+    shutil.rmtree(replies / S1)
+    h.keep(S2, [tone(0.1)], "Five.", 5)
+    assert not h._stuck, "nor waited for once it is gone"
+
+
+def test_one_that_waits_to_be_deleted_goes_though_there_is_room_again(replies, small, monkeypatch):
+    h = kept(replies, 300)
+    unlink = os.unlink
+    monkeypatch.setattr(os, "unlink", refused(f"{mark_of('Reply 1.')}.opus", unlink))
+    for at in (1, 2, 3, 4):
+        h.keep(S1 if at < 3 else S2, [tone(0.1)], f"Reply {at}.", at)
+    monkeypatch.setattr(os, "unlink", unlink)
+    for file in (replies / S2).glob("*.opus"):
+        file.unlink()
+    (replies / S1 / "notes.txt").write_text("somebody else changed the folder")
+    h.keep(S1, [tone(0.1)], "Reply 5.", 5)
+    assert [e["at"] for e in index(replies)] == [2, 5]
+    assert len(list(replies.rglob("*.opus"))) == 2
+
+
+@pytest.mark.parametrize("last", [False, True], ids=["others are left", "the session's last"])
+def test_an_index_held_open_as_a_reply_goes_is_put_right_later(replies, small, monkeypatch, last):
+    h = kept(replies, 200)
+    if not last:
+        h.keep(S1, [tone(0.1)], "One.", 1)
+    h.keep(S1, [tone(0.1)], "Two.", 2)
+    if last:
+        h.keep(S2, [tone(0.1)], "Three.", 3)
+    replace, unlink = os.replace, os.unlink
+    listed = index(replies)
+
+    def held(call):
+        def no(*a, dir_fd=None, src_dir_fd=None, dst_dir_fd=None):
+            fd = dir_fd or dst_dir_fd
+            if "index.json" in a and os.readlink(f"/proc/self/fd/{fd}").endswith(S1):
+                raise PermissionError(13, "open in another program")
+            named = {"dir_fd": dir_fd, "src_dir_fd": src_dir_fd, "dst_dir_fd": dst_dir_fd}
+            return call(*a, **{k: v for k, v in named.items() if v is not None})
+
+        return no
+
+    monkeypatch.setattr(os, "replace", held(replace))
+    monkeypatch.setattr(os, "unlink", held(unlink))
+    h.keep(S2, [tone(0.1)], "Four.", 4)
+    assert index(replies) == listed, "held"
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(os, "unlink", unlink)
+    h.keep(S2, [tone(0.1)], "Four.", 5)
+    if last:
+        assert not (replies / S1).exists()
+    else:
+        assert [e["at"] for e in index(replies)] == [2]
 
 
 def test_one_that_cannot_be_deleted_now_goes_later(replies, small, monkeypatch):
@@ -385,14 +482,276 @@ def test_a_reply_leaves_the_index_before_its_file_goes(replies, small, monkeypat
     seen, unlink = [], os.unlink
 
     def watched(path, *, dir_fd=None):
-        if path.endswith(".opus"):
-            seen.append(path[:-5] in {e["mark"] for e in index(replies)})
+        if path.endswith(".opus") and not path.startswith("tmp-"):
+            listed = [
+                e["mark"]
+                for f in replies.glob("*/index.json")
+                for e in index(replies, f.parent.name)
+            ]
+            seen.append(path[:-5] in listed)
         unlink(path, dir_fd=dir_fd)
 
     monkeypatch.setattr(os, "unlink", watched)
-    for at in range(1, 5):
+    for at in range(1, 7):  # the last two take the last ones of S1
+        h.keep(S1 if at < 5 else S2, [tone(0.1)], f"Reply {at}.", at)
+    assert seen == [False] * 4 and os.listdir(replies) == [S2]
+
+
+class Killed(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["", "the index held open once"])
+def test_a_daemon_killed_at_any_step_leaves_what_the_next_one_puts_right(
+    replies, small, monkeypatch, held
+):
+    """Killed before each system call of a run in turn; the next daemon then keeps two more."""
+    said = [(S1, "Done.", 1), (S2, "Two.", 2), (S1, "Done.", 3), (S2, "Four.", 4), (S1, "Five.", 5)]
+    after = [(S2, "Six.", 6), (S1, "Seven.", 7)]
+    names = ("open", "replace", "unlink", "mkdir", "rmdir", "utime", "listdir", "stat")
+    real = {name: getattr(os, name) for name in names}
+    calls, at_most = 0, None
+
+    def step(name):
+        def call(*a, **k):
+            nonlocal calls
+            calls += 1
+            if at_most is not None and calls > at_most:
+                raise Killed  # and every call after it: a dead process tidies nothing up
+            return real[name](*a, **k)
+
+        return call
+
+    def run(replies, limit=300):
+        nonlocal calls
+        calls = 0
+        h = kept(replies, limit)
+        refused = not held
+
+        def replace(src, dst, **k):
+            nonlocal refused
+            if dst == "index.json" and not refused:
+                refused = True
+                raise PermissionError(13, "open in another program")
+            return step("replace")(src, dst, **k)
+
+        with monkeypatch.context() as m:
+            for name in names:
+                m.setattr(os, name, step(name))
+            m.setattr(os, "replace", replace)
+            for session, text, at in said:
+                h.keep(session, [tone(0.1)], text, at)
+
+    run(replies)
+    steps = calls
+    assert steps > 60
+    for at_most in range(steps):
+        root = replies.parent.parent / f"killed-{at_most}" / "klepsydra"
+        (root / "fleet").mkdir(parents=True)
+        with pytest.raises(Killed):
+            run(root / "replies")
+        there = {
+            (p.parent.name, p.stem): p.stat().st_mtime
+            for p in (root / "replies").glob("*/*.opus")
+            if not p.name.startswith("tmp-")
+        }
+        h = kept(root / "replies", 300)
+        for session, text, at in after:
+            h.keep(session, [tone(0.1)], text, at)
+        there |= {(session, mark_of(text)): at for session, text, at in after}
+        want = sorted(there, key=lambda key: there[key])[-3:]
+        files = [p for p in (root / "replies").glob("*/*.opus") if not p.name.startswith("tmp-")]
+        assert {(p.parent.name, p.stem) for p in files} == set(want), at_most
+        listed = [
+            (f.parent.name, e["mark"], e["at"])
+            for f in (root / "replies").glob("*/index.json")
+            for e in index(root / "replies", f.parent.name)
+        ]
+        assert sorted(listed) == sorted((*key, there[key]) for key in want), at_most
+
+
+def test_an_index_that_is_wrong_about_sizes_and_times_deletes_nothing(replies, small):
+    """Under the limit by what is there, over it by what the index says, and the other way round."""
+    for size, at, left in ((10**400, 1, 3), (10**15, 1, 3), (0, 1, 3), (100, 10**400, 3)):
+        h = kept(replies)
+        for n in (1, 2):
+            h.keep(S1, [tone(0.1)], f"Reply {n}.", n)
+        path = replies / S1 / "index.json"
+        doc = json.loads(path.read_text())
+        doc["replies"][0] |= {"bytes": size, "at": at, "seconds": 10**400}
+        path.write_text(json.dumps(doc))
+        kept(replies, 300).keep(S2, [tone(0.1)], "Three.", 3)
+        assert len(list(replies.rglob("*.opus"))) == left
+        assert [(e["at"], e["bytes"]) for e in index(replies)] == [(1, 100), (2, 100)]
+
+
+@pytest.mark.parametrize("cut", [False, True], ids=["", "times in whole seconds"])
+def test_what_the_index_says_of_a_file_outlives_the_daemon(replies, small, cut):
+    """WSL gives a file on a Windows drive a time in whole seconds."""
+    kept(replies).keep(S1, [tone(0.1)], "One.", 1000.123, "am_puck")
+    if cut:
+        os.utime(replies / S1 / f"{mark_of('One.')}.opus", (1000, 1000))
+    before = index(replies)
+    kept(replies).keep(S1, [tone(0.1)], "Two.", 1000.5)
+    assert index(replies)[:1] == before and before[0]["voice"] == "am_puck"
+    os.utime(replies / S1 / f"{mark_of('One.')}.opus", (2000, 2000))
+    kept(replies).keep(S1, [tone(0.1)], "Three.", 3000)
+    one = next(e for e in index(replies) if e["mark"] == mark_of("One."))
+    assert one == {"mark": mark_of("One."), "at": 2000, "bytes": 100}, "another file by now"
+
+
+@pytest.mark.parametrize(
+    ("change", "left"),
+    [
+        ({}, {"voice": "am_puck", "seconds": 0.1}),
+        ({"bytes": 99}, {}),
+        ({"voice": 7}, {"seconds": 0.1}),
+        ({"seconds": float("inf")}, {"voice": "am_puck"}),
+        ({"seconds": float("nan")}, {"voice": "am_puck"}),
+        ({"seconds": True}, {"voice": "am_puck"}),
+    ],
+)
+def test_an_index_is_believed_only_where_it_makes_sense(replies, small, change, left):
+    kept(replies).keep(S1, [tone(0.1)], "One.", 1, "am_puck")
+    path = replies / S1 / "index.json"
+    doc = json.loads(path.read_text())
+    doc["replies"][0] |= change
+    path.write_text(json.dumps(doc))
+    kept(replies).keep(S1, [tone(0.1)], "Two.", 2)
+    assert index(replies)[0] == {"mark": mark_of("One."), "at": 1, "bytes": 100, **left}
+
+
+def test_the_index_is_in_the_order_the_replies_were_given(replies, small):
+    h = kept(replies, 200)
+    for at in (5, 3):
         h.keep(S1, [tone(0.1)], f"Reply {at}.", at)
-    assert [s for s in seen if s] == [] and len(list((replies / S1).glob("*.opus"))) == 2
+    assert [e["at"] for e in index(replies)] == [3, 5]
+
+
+def test_files_larger_than_the_index_says_are_counted_as_they_are(replies, small):
+    kept(replies).keep(S1, [tone(0.1)], "One.", 1)
+    file = replies / S1 / f"{mark_of('One.')}.opus"
+    file.write_bytes(b"o" * 250)
+    os.utime(file, (1, 1))
+    kept(replies, 300).keep(S2, [tone(0.1)], "Two.", 2)
+    assert os.listdir(replies) == [S2]
+
+
+@pytest.mark.parametrize("whole", [True, False], ids=["a folder", "its files"])
+def test_what_the_user_deletes_counts_for_nothing_from_then_on(replies, small, whole):
+    h = kept(replies, 600)
+    for at in range(1, 7):
+        h.keep(S1 if at < 4 else S2, [tone(0.1)], f"Reply {at}.", at)
+    if whole:
+        shutil.rmtree(replies / S2)
+    else:
+        for file in (replies / S2).glob("*.opus"):
+            file.unlink()
+    for at in range(7, 10):
+        h.keep(S3, [tone(0.1)], f"Reply {at}.", at)
+    assert [e["at"] for e in index(replies)] == [1, 2, 3], "nothing older had to go"
+    h.keep(S2, [tone(0.1)], "Reply 10.", 10)
+    assert [e["at"] for e in index(replies, S2)] == [10]
+    assert [e["at"] for e in index(replies)] == [2, 3]
+
+
+def test_an_index_another_program_holds_open_is_written_at_the_next_reply(
+    replies, small, monkeypatch
+):
+    replace = os.replace
+
+    def held(src, dst, **k):
+        if dst == "index.json":
+            raise PermissionError(13, "open in another program")
+        return replace(src, dst, **k)
+
+    h = kept(replies)
+    monkeypatch.setattr(os, "replace", held)
+    h.keep(S1, [tone(0.1)], "One.", 1)
+    assert not (replies / S1 / "index.json").exists()
+    monkeypatch.setattr(os, "replace", replace)
+    h.keep(S2, [tone(0.1)], "Two.", 2)
+    assert [e["at"] for e in index(replies)] == [1]
+
+
+@pytest.mark.parametrize("restart", [None, 0, 1, 2])
+def test_replies_from_a_clock_that_ran_ahead_go_before_new_ones(replies, small, restart):
+    now = round(time.time())
+    ahead = now + 30 * 86400
+    h = kept(replies, 400)
+    h.keep(S3, [tone(0.1)], "Before.", now - 60)
+    for n in range(3):
+        h.keep(S1, [tone(0.1)], f"Ahead {n}.", ahead + n)
+    for n in range(4):
+        if n == restart:
+            h = kept(replies, 400)
+        h.keep(S2, [tone(0.1)], f"Now {n}.", now + n)
+        assert len(index(replies, S2)) == n + 1, "none said since has gone"
+        assert not (replies / S3).exists() and (replies / S1).exists() == (n < 3)
+
+
+def test_only_one_daemon_at_a_time_keeps_replies_in_a_folder(replies, small):
+    first = kept(replies, 300)
+    first.keep(S1, [tone(0.1)], "One.", 1)
+    second = ReplyHistory(replies, 100, background=False)
+    second.keep(S2, [tone(0.1)], "Two.", 2)
+    assert tree(replies) == [S1, f"{S1}/{mark_of('One.')}.opus", f"{S1}/index.json"]
+    first.close(time.monotonic() + 1)
+    second.keep(S2, [tone(0.1)], "Three.", 3)
+    assert os.listdir(replies) == [S2], "the first has gone, and the second goes on"
+    second.close(time.monotonic() + 1)
+
+
+def test_a_folder_that_cannot_be_read_just_now_is_read_later(replies, small, monkeypatch):
+    kept(replies).keep(S1, [tone(0.1)], "One.", 1, "am_puck")
+    real, full = os.open, True
+
+    def opened(path, flags, *a, **k):
+        if full and path == S1:
+            raise OSError(24, "Too many open files")
+        return real(path, flags, *a, **k)
+
+    monkeypatch.setattr(os, "open", opened)
+    h = kept(replies, 200)
+    h.keep(S1, [tone(0.1)], "Two.", 2)
+    assert len(os.listdir(replies / S1)) == 2, "not written blind"
+    h.keep(S2, [tone(0.1)], "Three.", 3)
+    h.keep(S2, [tone(0.1)], "Four.", 4)
+    h.keep(S3, [tone(0.1)], "Five.", 5)
+    assert [(e["at"], e["voice"]) for e in index(replies)] == [(1, "am_puck")]
+    full = False
+    h.keep(S3, [tone(0.1)], "Six.", 6)
+    assert sorted(os.listdir(replies)) == [S3], "it counts again, and is the oldest"
+
+
+def test_a_reply_too_long_for_the_limit_costs_no_other(replies, monkeypatch):
+    h = kept(replies, 300)
+    monkeypatch.setattr(history, "opus", lambda samples, rate: b"o" * 100)
+    h.keep(S1, [tone(0.1)], "One.", 1)
+    monkeypatch.setattr(history, "opus", lambda samples, rate: b"o" * 301)
+    h.keep(S1, [tone(0.1)], "Long.", 2)
+    assert [e["at"] for e in index(replies)] == [1]
+
+
+@pytest.mark.parametrize("kind", ["link", "folder", "fifo", "dangling link"])
+def test_an_index_that_is_no_file_of_keryxs_is_not_followed_or_waited_for(replies, small, kind):
+    folder = replies / S1
+    folder.mkdir(parents=True)
+    KINDS[kind](folder / "index.json")
+    h = kept(replies, 200)
+    for at in (1, 2, 3):
+        h.keep(S1 if at == 1 else S2, [tone(0.1)], f"Reply {at}.", at)
+    assert [e["at"] for e in index(replies, S2)] == [2, 3]
+    if kind == "link":
+        assert (replies.parent / "precious").read_bytes() == b"x" * 100
+    if kind == "folder":
+        assert (folder / "index.json" / "gold").exists()
+
+
+def test_nothing_is_encoded_where_nothing_is_kept(replies, monkeypatch):
+    monkeypatch.setattr(history, "opus", lambda *a: pytest.fail("encoded"))
+    (replies.parent / "fleet").rmdir()
+    kept(replies).keep(S1, [tone(0.1)], "One.", 1)
 
 
 def test_nothing_is_kept_without_klepsydra_a_session_a_sound_or_a_limit(replies, small):

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import hashlib
 import http.client
 import json
 import logging
@@ -29,6 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from keryx import applog, older, version
+from keryx.claim import claim_folder
 from keryx.client import daemon_lock, read_all
 from keryx.config import (
     LOG_BYTES,
@@ -399,7 +399,7 @@ def _serve_locked(
     player = audio = None
     state: dict = {}
     if speaker is None:
-        audio = claim_audio_dir(Path(cfg.audio_dir))
+        audio = claim_folder("audio", Path(cfg.audio_dir))
         if audio is not None:
             remove_slots(Path(cfg.audio_dir))  # left by a daemon that was killed
         speaker, player, warm = build_speaker(cfg, state)
@@ -495,23 +495,6 @@ def _serve_locked(
         if audio is not None:
             remove_slots(Path(cfg.audio_dir))
             audio.close()
-
-
-def claim_audio_dir(audio_dir: Path) -> socket.socket | None:
-    """Hold `audio_dir` for this daemon's life; None while another daemon has it.
-
-    The daemon's lock is one per cache folder, so a daemon with another XDG_CACHE_HOME can be
-    playing the same slots. An abstract socket name (Linux, unix(7)) goes with its process,
-    however that ends, and leaves no file behind."""
-    # Windows drives ignore case, so one folder may be spelled two ways.
-    folder = os.fsencode(str(audio_dir.resolve()).casefold())
-    held = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        held.bind(b"\0keryx-audio-" + hashlib.sha256(folder).hexdigest().encode())
-    except OSError:
-        held.close()
-        return None
-    return held
 
 
 def remove_slots(audio_dir: Path) -> None:

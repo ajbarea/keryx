@@ -2,16 +2,23 @@
 
 ## Branch feat/keep-replies-174: every spoken reply is kept as a small Opus file (#174)
 
-- **Slice**: third of four, on top of feat/clip-ready-173 (#180): rebase onto main once that is merged. `docs/reply-clips.md`,
-  "Every spoken reply", is the contract ajbarea/klepsydra#1284 reads.
+- **Slice**: third of four (#180, the first, is merged). `docs/reply-clips.md`, "Every spoken reply", is the contract
+  ajbarea/klepsydra#1284 reads.
 - **Done**: `history.py` (`ReplyHistory`): `replies/<session id>/<mark>.opus` and `index.json`, on a thread of its own
   (`background.py`); the oldest go once they pass `reply_history_mb` (500).
-- **Decided**: names are looked up in folders held open (`dir_fd`, `O_NOFOLLOW`), so a link never leads a delete out. Sizes come
-  from the index, since asking the Windows drive takes 1 ms a file; past the limit at the first look they are read from
-  the files. A reply leaves the index before its file goes; one a Windows program holds open goes at the next reply.
-- **Verify**: `uv run pytest tests/test_history.py` (the delete's matrix: kind x name x listed, place x limit). Seen on a real
+- **Decided**: names are looked up in folders held open (`dir_fd`, `O_NOFOLLOW`), so a link never leads a delete out. The files
+  are the truth, each with its reply's time as its own; the index is written for readers and believed only for a voice and
+  a length. The first look asks for every size (0.7 ms a file on the Windows drive, once a daemon, on its own thread).
+  Before a delete, each session folder's time is asked for, and one that somebody else changed is read again. A
+  reply leaves the index before its file goes; what a Windows program holds open is done at the next reply. One
+  daemon at a time (`claim.py`, as for the audio folder).
+- **r1** (fresh Opus, f530aef): 2 Blocking (a huge number in one index stopped all keeping; the delete believed the index's
+  sizes and times, so it took replies that should stay), 6 Should-fix, 5 Nits. Fixed by the design above, but for one
+  nit: a daemon started on a broken config that is put right at once runs with the default limit.
+- #180's round 3 nits are here too: the summarizer holds up the exit 5 s at most, no audio outlives its synthesis.
+- **Verify**: `uv run pytest tests/test_history.py` (the delete's matrix: kind x name x listed, place x limit; a kill before each system call). Seen on a real
   Windows folder: 400 replies over a limit of 100, a file held open by PowerShell.
-- **Next**: review until clean (it deletes), PR. Phone Safari is not tried.
+- **Next**: review until clean (it deletes). Phone Safari is not tried.
 
 ## Branch feat/clip-ready-173: a reply's clip is ready before its turn to speak (#173)
 

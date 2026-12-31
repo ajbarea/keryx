@@ -75,9 +75,12 @@ def read_json(path: str | Path, limit: int, folder: int | None = None) -> object
     it read; None when it is no regular file. Never waits, on a FIFO say: speech does not wait
     for klepsydra's folder."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
+    # A folder, a FIFO or a device is no record, and a non-blocking read of one can return None.
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
     with os.fdopen(fd, "rb") as f:
-        # A FIFO or a device is no record, and a non-blocking read of one can return None.
-        return json.loads(f.read(limit)) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else None
+        return json.loads(f.read(limit))
 
 
 def face_of(folder: Path | None, session: str) -> str | None:

@@ -40,16 +40,18 @@ class Background:
         except queue.Full:
             log.debug("%s is too far behind: a job was dropped", self._name)
 
-    def close(self, deadline: float) -> None:
-        """Let the jobs that wait be done, until `deadline` (monotonic); later ones are dropped."""
+    def close(self, deadline: float) -> bool:
+        """Let the jobs that wait be done, until `deadline` (monotonic); later ones are dropped.
+        Whether none is left or still running."""
         self._closed = True
         if self._thread is None:
-            return
+            return True
         try:
             self._todo.put(None, timeout=max(0.0, deadline - time.monotonic()))
         except queue.Full:
-            return
+            return False
         self._thread.join(max(0.0, deadline - time.monotonic()))
+        return not self._thread.is_alive()
 
     def _work(self) -> None:
         while (job := self._todo.get()) is not None:
