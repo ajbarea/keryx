@@ -24,7 +24,6 @@ def test_stop_becomes_a_reply(tmp_path):
         "kind": "reply",
         "text": "Done. Tests pass.",
         "session": "s1",
-        "prompt": "p1",
         "terminal": "",
         "source": tmp_path.name,
     }
