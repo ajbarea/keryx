@@ -133,7 +133,8 @@ def test_only_the_newest_clips_are_kept_and_stale_temp_files_go(klepsydra):
     sessions = [f"0000000{i}-0000-4000-8000-000000000000" for i in range(4)]
     for i, s in enumerate(sessions):
         keep(clips, s, [tone(240)])
-        os.utime(folder / f"{s}.wav", (1000 + i, 1000 + i))
+        for f in both(s):
+            os.utime(folder / f, (1000 + i, 1000 + i))
     keep(clips, S1, [tone(240)])
     assert files(folder) == sorted([*both(S1, sessions[3]), fresh.name, "notes.txt"])
 

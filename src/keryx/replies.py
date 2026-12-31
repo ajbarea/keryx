@@ -102,7 +102,7 @@ class ReplyClips:
                 return
             doc = {"v": SCHEMA, "mark": mark_of(text), "at": at}
             if sentences:
-                write_wav(tmp_clip, *_joined(sentences))
+                write_wav(tmp_clip, *joined(sentences))
                 doc["bytes"] = tmp_clip.stat().st_size
             elif sentences is not None:
                 doc["bytes"] = 0
@@ -141,7 +141,7 @@ class ReplyClips:
                     os.unlink(entry.path)
 
 
-def _joined(sentences: list[tuple[np.ndarray, int]]) -> tuple[np.ndarray, int]:
+def joined(sentences: list[tuple[np.ndarray, int]]) -> tuple[np.ndarray, int]:
     """The sentences as one run of samples, with a gap between them, and their rate."""
     rate = sentences[0][1]
     gap = np.zeros(round(rate * GAP), dtype=np.float32)

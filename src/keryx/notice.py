@@ -65,9 +65,10 @@ def notice(cfg: Config) -> str:
         " and /keryx on."
     )
     if lost.get("reply_clips") is False:
+        kept = "every" if cfg.reply_history_mb > 0 else "each session's latest"
         message += (
-            " Until then, if you use klepsydra, keryx keeps a sound clip of each session's latest"
-            " reply."
+            " Until then, if you use klepsydra, keryx keeps the sound of"
+            f" {kept} spoken reply on this PC."
         )
     return message
 

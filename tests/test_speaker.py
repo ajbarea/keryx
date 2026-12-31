@@ -1,4 +1,5 @@
 import dataclasses
+import gc
 import threading
 import time
 import weakref
@@ -963,7 +964,7 @@ def test_audio_waiting_in_memory_is_heard_in_order_and_never_overwritten(tmp_pat
     sp = Speaker(lambda t: t, voice, player, tmp_path)
     for i in range(6):  # 30 sentences, far more than there are slots
         sp.submit(Utterance(" ".join(f"S{i}{n}." for n in range(5)), session=f"s{i}"))
-    wait_for(lambda: len(voice.voices) == 30)  # all of it made during the first clip
+    wait_for(lambda: player.played and len(voice.voices) == 30)  # all made during the first clip
     assert len(player.played) == 1 and len(list(tmp_path.glob("*.wav"))) <= 4
     player.release.set()
     wait_idle(sp, 10)
@@ -1144,3 +1145,33 @@ def test_closing_waits_once_for_all_its_threads(tmp_path):
     sp.close(0.5)
     assert 0.4 < time.monotonic() - began < 1.0
     go.set()
+
+
+def test_a_summarizer_that_hangs_holds_up_the_exit_for_its_own_wait_only(tmp_path, monkeypatch):
+    go, busy = threading.Event(), threading.Event()
+    monkeypatch.setattr("keryx.speaker.SHORTEN_WAIT", 0.3)
+    sp = Speaker(lambda t: str(busy.set() or go.wait(10)), FakeVoice(), FakePlayer(), tmp_path)
+    sp.submit(Utterance("One.", session="s"))
+    assert busy.wait(5)
+    began = time.monotonic()
+    sp.close(5.0)
+    assert 0.2 < time.monotonic() - began < 2.0
+    go.set()
+
+
+def test_no_reply_is_held_once_it_has_been_said(tmp_path):
+    held = []
+
+    class Watched(FakeVoice):
+        def synth(self, text, voice=None):
+            audio, rate = super().synth(text, voice)
+            audio = np.array(audio)
+            held.append(weakref.ref(audio))
+            return audio, rate
+
+    sp = Speaker(lambda t: t, Watched(), FakePlayer(), tmp_path)
+    sp.submit(Utterance("One. Two. Three. Four.", session="s"))
+    wait_idle(sp)
+    gc.collect()
+    assert len(held) == 4 and sum(ref() is not None for ref in held) <= 1, "the one last played"
+    sp.close()

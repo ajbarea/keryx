@@ -51,6 +51,7 @@ one, with speech off unless the command is `keryx on`.
 | `duck_ratio` | `0.25` | The share of their volume ducked apps keep |
 | `speaking_signal` | `true` | Write `speaking.json` into klepsydra's fleet folder while a line plays, when that folder exists ([format](speaking-signal.md)) |
 | `reply_clips` | `true` | Keep each session's latest spoken reply as one WAV in `replies/` beside klepsydra's fleet folder, when that folder exists, for its wall to play again ([format](reply-clips.md)) |
+| `reply_history_mb` | `500` | Keep every spoken reply too, as small Opus files of up to this many MB together, the oldest deleted first ([format](reply-clips.md#every-spoken-reply)). `0` keeps no new ones; `reply_clips: false` neither |
 | `audio_dir` | `/mnt/c/Windows/Temp/keryx` | Where WAVs are written; must be on a Windows drive |
 
 ## Environment variables
@@ -80,7 +81,7 @@ every setting had a variable; put those in the file instead.
 | `~/.cache/keryx/voices.json` | Which voice each repo was given |
 | `~/.cache/keryx/venv-<version>-<checksum>` | One venv per plugin version and checkout |
 | `<audio_dir>` | Spoken WAVs, rotating through 8 slots (in `config-<mark>` inside it with another `XDG_CONFIG_HOME`); deleted when the daemon exits, and after a crash or a PC shutdown when it next starts. In a folder reached through a link they stay |
-| `replies/` beside klepsydra's fleet folder | Each session's latest reply as a WAV and a mark that says which reply it is, the newest 32 sessions' ([format](reply-clips.md)); `keryx off` does not delete them |
+| `replies/` beside klepsydra's fleet folder | Each session's latest reply as a WAV and a mark that says which reply it is, the newest 32 sessions', and every spoken reply as Opus, the newest `reply_history_mb` ([format](reply-clips.md)); `keryx off` does not delete them |
 
 Each plugin version runs in its own venv. One whose checkout has been removed is deleted the
 next time keryx runs. The unversioned `~/.cache/keryx/venv` from 0.5.0 and earlier is never
