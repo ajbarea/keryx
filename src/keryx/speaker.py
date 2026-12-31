@@ -171,6 +171,8 @@ class Speaker:
     def submit(self, utt: Utterance) -> None:
         if utt.voice is None and self._voices is not None:
             utt.voice = self._voices.assign(holder(utt.terminal, utt.session), utt.source)
+        if self._replies is not None and utt.kind == "reply":
+            self._replies.begin(utt.session, utt.text, utt.at)
         with self._cond:
             (self._to_shorten if utt.kind == "reply" else self._pending).append(utt)
             self._active.append(utt)
@@ -215,6 +217,7 @@ class Speaker:
             # Never synthesized, so no end-of-audio marker will come to retire them.
             for utt in dropped:
                 self._active.remove(utt)
+                self._keep(utt, [])
             self._cond.notify_all()  # a long text may be waiting for room
 
     def close(self, timeout: float = 5.0) -> None:
@@ -223,6 +226,8 @@ class Speaker:
             self._cond.notify_all()
         for t in self._threads:
             t.join(timeout)
+        if self._replies is not None:
+            self._replies.close()
         if self._signal is not None:
             self._signal.clear()
             self._signal.close()
@@ -259,6 +264,7 @@ class Speaker:
             with self._cond:
                 if utt.cancelled.is_set():
                     self._active.remove(utt)
+                    self._keep(utt, [])
                     continue
                 utt.line = line
                 self._pending.append(utt)
@@ -319,15 +325,18 @@ class Speaker:
                         break
                     if (audio := self._clip(utt, sentence)) is not None:
                         said.append(audio)
-                # A reply without its repo name, as far as it was synthesized when cut off;
-                # a replay is a notice.
-                if self._replies is not None and utt.kind == "reply":
-                    self._replies.save(utt.session, said, utt.text, utt.at)
+                self._keep(utt, said)
             except Exception:
                 failed("clip.synth_failed", f"could not synthesize {len(utt.text)} chars", utt)
             finally:
                 self._made(_Clip(utt))
         self._made_q.put(None)
+
+    def _keep(self, utt: Utterance, said: list[tuple[np.ndarray, int]]) -> None:
+        """Keep a reply's clip: without its repo name, and as far as it was synthesized when cut
+        off. A replay is a notice."""
+        if self._replies is not None and utt.kind == "reply":
+            self._replies.save(utt.session, said, utt.text, utt.at)
 
     def _room(self, utt: Utterance) -> bool:
         """Wait until more of `utt` may be synthesized; False when it no longer matters."""

@@ -906,6 +906,7 @@ def test_the_reply_clip_is_kept_before_volume(tmp_path):
 
     class Replies(ReplyClips):
         def __init__(self):  # no folder: save only records
+            super().__init__(None)
             self.saved: list = []
 
         def save(self, session, sentences, text, at):

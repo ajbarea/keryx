@@ -12,7 +12,7 @@ keryx keeps each session's latest spoken reply as one WAV beside klepsydra's fle
 - 16-bit PCM mono at Kokoro's rate (24 kHz), the same format as keryx's playback slots.
 - The audio before the `volume` setting: at loudness (-16 LUFS by default), so a replay sets its own level.
 - A reply is synthesized whole as soon as its words are ready, whatever is playing, and saved then: only the playing waits its turn. One exception: behind a long text read aloud (`keryx say`), a reply is synthesized once two minutes or less of that text wait to be played.
-- A reply cut off (`keryx stop`, a replay) while it is being synthesized keeps the sentences made by then. A reply with no sentence synthesized, or nothing to say, removes the session's clip, so an older reply never stands in for it. A reply cut off before it reached synthesis (while being summarized, or waiting) changes nothing. Notices (approvals, questions) and replays (`keryx again`) are not kept.
+- A reply cut off (`keryx stop`, a replay) while it is being synthesized keeps the sentences made by then. A reply with no sentence synthesized (nothing to say, or cut off before that) removes the session's clip, so an older reply never stands in for it. Notices (approvals, questions) and replays (`keryx again`) are not kept.
 - The file is named by the Claude Code session id, lower-case, as in the hook input. A `/clear` starts a new session id, so the new session has no clip until it replies.
 
 ## Which reply a clip holds
@@ -24,7 +24,9 @@ keryx keeps each session's latest spoken reply as one WAV beside klepsydra's fle
 | `v` | int | Schema version, `1` |
 | `mark` | string | The reply's mark (below): 32 hex digits |
 | `at` | float | Epoch seconds when keryx was given the reply |
-| `bytes` | int | The clip's size. `0`: this reply has nothing to hear, and no clip is coming |
+| `bytes` | int | The clip's size. `0`: this reply has nothing to hear, and no clip is coming. Absent: its clip is being made |
+
+keryx writes the mark twice: without `bytes` as soon as it is given the reply, and again with the clip. A session that does not speak gets neither, so a reader knows from the first one that a voice is on its way. A daemon that ends in between leaves that mark as it is: stop waiting a minute after `at`.
 
 The **mark** is made from the reply's text as the agent wrote it (`last_assistant_message` in the Stop hook, the text in the transcript), not from the shortened words that are spoken:
 
@@ -41,14 +43,15 @@ A reader that keeps a reply cut to 8,000 characters can make the mark as well. T
 | ``Tests pass.\n\n- `café` ☕ is\tfixed\n`` | `8680a91da765cb6f51554668b2452e05` |
 | `ab ` 4,000 times | `01e924b307eb7d8d58ca3576a2709b80` |
 
-A clip and its mark are two files, so they change one after the other: the mark first. **Trust a mark only when `bytes` is the size of the clip beside it.** When it is not, the clip is about to change, or an older keryx, which writes no mark, wrote it: treat the clip as one with no mark.
+A clip and its mark are two files, so they change one after the other: the mark first. **A mark says what the clip beside it holds only when `bytes` is that clip's size.** When it is not, the clip is an earlier reply's, or was written by an older keryx, which writes no mark: treat it as a clip with no mark.
 
-A clip of a newer reply is never replaced by an older one's: keryx leaves both files alone when the mark there has a later `at` (one ahead of the clock does not count).
+An older reply never takes a newer one's place: keryx leaves both files alone when the mark there has a later `at` (one ahead of the clock does not count).
 
 ## Lifetime
 
 - A clip and its mark are written to `tmp-<pid>-<session id>.wav` and `.json` in the same folder, then moved over the old ones with `os.replace`, so a reader sees the old file or the new one.
 - After each write keryx keeps the files of the 32 sessions with the newest clips (or marks, where there is no clip) by modification time and deletes the rest. It also deletes its own temp files older than a minute. Other files in the folder are left alone.
+- Writes happen in order on one background thread. When the daemon exits it waits two seconds at most for them.
 - Any write error is logged at debug and dropped; speech is unaffected.
 
 ## Privacy
