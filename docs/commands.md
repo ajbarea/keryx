@@ -12,12 +12,13 @@ description: The /keryx command, replaying a line, voices and pronunciations.
 | `/keryx off` | Stops speech, shuts the daemon down and unloads the summarizer, freeing about 4.4 GB of VRAM |
 | `/keryx on` | Turns speech back on; the next prompt starts the daemon |
 | `/keryx status` | Shows the settings, whether the daemon is running, and one line per setup check |
+| `/keryx stop` | Stops what is being said and what waits; later replies are spoken |
 | `/keryx again` | Says this terminal's last line again |
 | `/keryx:pronounce` | Teaches keryx how to say a word |
 
 `/keryx` is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) command, available
 from Claude Code 2.1.287. It runs at once, without a Claude turn, even while Claude is working.
-On an older Claude Code it is an unknown command. Run `keryx on`, `off`, `again` or `status` in
+On an older Claude Code it is an unknown command. Run `keryx on`, `off`, `stop`, `again` or `status` in
 a shell instead.
 
 To silence one session only, start it with `KERYX_ENABLED=false` in its environment; its hook

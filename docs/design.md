@@ -114,7 +114,7 @@ wall-clock times, so a daemon restart does not let two terminals trade voices; a
 jumps back counts from the jump. A line with no session (`keryx say`) takes a voice nobody
 holds, so it is not mistaken for a terminal's. Repos unheard for 90 days are dropped from
 the file. The repo name comes from `.git` read directly (a worktree's `commondir` leads to
-its main checkout), so a prompt's stop never waits on a `git` subprocess. Hashing
+its main checkout), so a prompt never waits on a `git` subprocess. Hashing
 repo names to voices was rejected: with 14 voices, two of six repos already share one about
 two times in three. Claude Code does not report how many sessions are open, so the daemon
 counts the ones it has heard from.

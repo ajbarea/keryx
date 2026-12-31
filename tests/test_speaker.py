@@ -1,3 +1,4 @@
+import dataclasses
 import threading
 import time
 
@@ -234,7 +235,7 @@ def test_a_playback_error_does_not_silence_later_speech(tmp_path):
     sp.close()
 
 
-def test_stop_cancels_audio_already_queued_behind_another_session(make):
+def test_a_cut_takes_audio_already_queued_behind_another_session(make):
     player = FakePlayer(hold=True)
     sp = make(player)
     sp.submit(Utterance("B speaks first.", session="b"))
@@ -440,7 +441,7 @@ def test_a_reply_waiting_on_the_summarizer_does_not_hold_the_music_down(make, qu
     wait_for(lambda: player.events == ["duck", "unduck", "duck", "unduck"])
 
 
-def test_stopping_speech_brings_the_music_back(make, quick_unduck):
+def test_cutting_speech_off_brings_the_music_back(make, quick_unduck):
     player = FakePlayer(hold=True)
     sp = make(player)
     sp.submit(Utterance("Long line.", session="a"))
@@ -677,6 +678,85 @@ def test_a_replay_cuts_no_line_that_was_not_heard_yet(make):
     player.release.set()
     wait_idle(sp)
     assert list(sp.spoken) == ["Old.", "Playing.", "New.", "Old."]
+
+
+def heard_to_the_end(player):
+    """Wrap `player.play` to list the clips that were not cut off."""
+    whole, play = [], player.play
+
+    def recorded(wav, seconds, interrupt):
+        done = play(wav, seconds, interrupt)
+        if done:
+            whole.append(wav.name)
+        return done
+
+    player.play = recorded
+    return whole
+
+
+def test_a_replay_leaves_another_sessions_line_playing(make):
+    player = FakePlayer()
+    whole = heard_to_the_end(player)
+    sp = make(player)
+    sp.submit(Utterance("Old.", kind="notice", session="a", terminal="9:1"))
+    wait_idle(sp)
+    player.release.clear()
+    player.started.clear()
+    sp.submit(Utterance("Elsewhere.", kind="notice", session="b", terminal="8:1"))
+    assert player.started.wait(2)
+    assert sp.again("9:1") is True
+    time.sleep(0.05)  # a wrong cut lands within one 10 ms poll
+    player.release.set()
+    wait_idle(sp)
+    assert len(whole) == 3
+
+
+def test_a_replay_cuts_the_line_its_terminal_is_saying_under_another_session(make):
+    player = FakePlayer(hold=True)
+    whole = heard_to_the_end(player)
+    sp = make(player)
+    sp.submit(Utterance("Before the clear.", kind="notice", session="old", terminal="9:1"))
+    assert player.started.wait(2)
+    with sp._cond:  # as after a `/clear`: the terminal's last line is under its new session
+        sp._last["9:1"] = dataclasses.replace(sp._last["9:1"], session="new")
+    assert sp.again("9:1") is True
+    wait_for(lambda: len(player.played) == 2)  # the first was cut, or the second would wait
+    player.release.set()
+    wait_idle(sp)
+    assert len(whole) == 1
+
+
+def test_asking_again_twice_says_the_line_once(make):
+    player = FakePlayer()
+    sp = make(player)
+    sp.submit(Utterance("Old.", kind="notice", session="a"))
+    wait_idle(sp)
+    player.release.clear()
+    player.started.clear()
+    sp.submit(Utterance("Playing.", kind="notice", session="b"))
+    assert player.started.wait(2)
+    for _ in range(3):
+        assert sp.again("a") is True
+    player.release.set()
+    wait_idle(sp)
+    assert list(sp.spoken) == ["Old.", "Playing.", "Old."]
+
+
+def test_a_line_becomes_the_last_one_in_the_same_step_as_it_is_heard(make):
+    sp = make()
+    seen = []
+    remember = sp._remember
+
+    def spy(utt):
+        other = threading.Thread(target=lambda: seen.append(sp._cond.acquire(timeout=0.05)))
+        other.start()
+        other.join()
+        remember(utt)
+
+    sp._remember = spy
+    sp.submit(Utterance("New.", kind="notice", session="a"))
+    wait_idle(sp)
+    assert seen == [False]  # no replay can get in between
 
 
 def test_a_replayed_line_keeps_its_repo_when_the_name_was_not_said_the_first_time(make):

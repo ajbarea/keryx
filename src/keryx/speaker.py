@@ -82,6 +82,7 @@ class Utterance:
     heard: bool = False  # its first sentence has started playing
     announced: bool = False  # its source name was heard before the line
     always_announce: bool = False  # a replay repeats the name it was first heard with
+    replay: bool = False  # said before; only here because someone asked again
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,14 +246,15 @@ class Speaker:
             last = self._last.get(holder) if holder else None
             if last is None and not holder and self._last:
                 last = next(reversed(self._last.values()))
-        if last is None or not last.line:
-            return False
-        # Cut off what that session is saying now, so the replay is not heard after it.
-        # A line not heard yet, synthesized or not, plays before the replay, which queues
-        # behind it.
-        self._cancel(lambda u: u.heard and _owned(u, last.session, last.terminal))
-        self.submit(dataclasses.replace(last, cancelled=threading.Event()))
-        return True
+            if last is None or not last.line:
+                return False
+            # Cut off what that session is saying now, so the replay is not heard after it, and
+            # a replay still waiting, so asking twice does not say it twice. Any other line not
+            # heard yet, synthesized or not, plays first. One lock from reading the last line to
+            # here, so no new line can start in between and be cut.
+            self._cancel(lambda u: (u.heard or u.replay) and _owned(u, last.session, last.terminal))
+            self.submit(dataclasses.replace(last, cancelled=threading.Event(), replay=True))
+            return True
 
     def _remember(self, utt: Utterance) -> None:
         """Record what `utt` is saying, as its first sentence starts: what was never heard
@@ -392,9 +394,9 @@ class Speaker:
         with self._cond:
             if announcement:
                 return utt.always_announce or utt.source != self._last_source
-        if not utt.heard:
-            utt.heard = True
-            self._remember(utt)
+            if not utt.heard:
+                utt.heard = True
+                self._remember(utt)
         return True
 
     @staticmethod

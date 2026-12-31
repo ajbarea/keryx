@@ -1108,12 +1108,25 @@ def test_stop_says_what_it_did(monkeypatch, capsys):
     assert sent == [{"op": "stop"}]
     assert capsys.readouterr().out == "speech stopped\n"
 
-    def nobody(req, *a, **k):
-        raise ConnectionRefusedError
 
-    monkeypatch.setattr(client, "send", nobody)
-    assert cli.main(["stop"]) == 0
-    assert capsys.readouterr().out == "keryx is not running\n"
+@pytest.mark.parametrize(
+    ("failure", "code", "said"),
+    [
+        (FileNotFoundError(), 0, "keryx is not running"),
+        (ConnectionRefusedError(), 0, "keryx is not running"),
+        (TimeoutError(), 0, "keryx is busy; speech stops as soon as it is free"),
+        (PermissionError("denied"), 1, "could not reach keryx: denied"),
+        (json.JSONDecodeError("Expecting value", "", 0), 1, "could not reach keryx: Expecting"),
+    ],
+)
+def test_a_stop_that_gets_no_answer_says_why(monkeypatch, capsys, failure, code, said):
+    def send(req, *a, **k):
+        raise failure
+
+    monkeypatch.setattr(client, "send", send)
+    assert cli.main(["stop"]) == code
+    printed = capsys.readouterr()
+    assert (printed.err if code else printed.out).startswith(said)
 
 
 def test_a_truncated_daemon_reply_does_not_fail_the_other_commands(monkeypatch, capsys):

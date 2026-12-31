@@ -203,13 +203,38 @@ def test_only_an_asked_for_stop_cuts_speech():
 
 @pytest.mark.parametrize("held_back", [{"prompt": "p1", "warm": True}, {"interrupt": False}])
 def test_a_prompt_from_an_older_keryxs_hook_cuts_nothing(held_back):
-    # 0.14.0 and older sent `stop` for a prompt, with the session, terminal and repo it came from.
+    from keryx import daemon
+
     sp = FakeSpeaker()
     warmed = threading.Event()
-    old = {"op": "stop", "session": "s", "terminal": "9:1", "source": "", **held_back}
+    old = daemon.current(
+        {"op": "stop", "session": "s", "terminal": "9:1", "source": "", **held_back}
+    )
+    assert isinstance(old, dict)
+    # The log names it a prompt too, so a reader does not take it for a cut.
+    assert daemon.request_summary(old) == "prompt  0 chars session=s"
     assert handle(old, sp, warmed.set) == {"ok": True}
     assert sp.stopped == 0 and sp.claimed == [("9:1", "")]
     assert warmed.wait(2 if "warm" in held_back else 0.1) is ("warm" in held_back)
+
+
+def test_only_a_stop_that_names_a_session_is_an_older_hooks_prompt():
+    from keryx.daemon import current
+
+    assert current({"op": "stop", "session": "s"}) == {"op": "prompt", "session": "s"}  # 0.1.0
+    for other in ({"op": "stop"}, {"op": "say", "session": "s"}, ["stop"], None):
+        assert current(other) == other
+
+
+def test_a_running_daemon_takes_an_older_hooks_stop_for_a_prompt(tmp_path):
+    sock = tmp_path / "k.sock"
+    sp, t = start_daemon(sock, idle_exit=30)
+    client.send({"op": "stop", "session": "s", "terminal": "9:1", "source": "r"}, sock)
+    assert sp.stopped == 0
+    client.send({"op": "stop"}, sock)
+    assert sp.stopped == 1
+    client.send({"op": "quit"}, sock)
+    t.join(3)
 
 
 def test_a_prompt_with_warm_loads_the_summarizer():

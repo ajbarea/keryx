@@ -93,10 +93,6 @@ def handle(
 ) -> dict:
     """`status` supplies extra fields for the ping reply."""
     op = request.get("op")
-    # Hooks of keryx 0.14.0 and older, still in use by sessions that started before an update,
-    # send a prompt as a `stop` that names its repo. `keryx stop` names nothing.
-    if op == "stop" and "source" in request:
-        op = "prompt"
     if op == "ping":
         return {"ok": True, "pid": os.getpid(), "version": VERSION, **(status() if status else {})}
     if op == "quit":
@@ -441,7 +437,7 @@ def _serve_locked(
                 conn.settimeout(5)
                 request: object = None
                 try:
-                    request = json.loads(read_all(conn))
+                    request = current(json.loads(read_all(conn)))
                     reply = (
                         handle(request, speaker, warm, status)
                         if isinstance(request, dict)
@@ -524,6 +520,15 @@ def remove_slots(audio_dir: Path) -> None:
                     os.unlink(name, dir_fd=folder)
     finally:
         os.close(folder)
+
+
+def current(request: object) -> object:
+    """`request` as this version's hooks send it. Hooks of 0.14.0 and older, still in use by
+    sessions that started before an update, send a prompt as a `stop` that names its session;
+    `keryx stop` names nothing."""
+    if isinstance(request, dict) and request.get("op") == "stop" and "session" in request:
+        return {**request, "op": "prompt"}
+    return request
 
 
 def request_summary(request: object) -> str:

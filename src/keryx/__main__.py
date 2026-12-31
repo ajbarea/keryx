@@ -694,9 +694,15 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "stop":
         try:
             client.send({"op": "stop"})
-        except (OSError, ValueError):  # no daemon or a truncated reply
+        except (FileNotFoundError, ConnectionRefusedError):
             print("keryx is not running")
             return 0
+        except TimeoutError:  # the request is in, and is served next
+            print("keryx is busy; speech stops as soon as it is free")
+            return 0
+        except (OSError, ValueError) as exc:
+            print(f"could not reach keryx: {exc}", file=sys.stderr)
+            return 1
         print("speech stopped")
         return 0
 

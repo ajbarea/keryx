@@ -45,7 +45,7 @@ hide:
 <section class="landing-section landing-section--intro">
   <div class="section-inner">
     <h2 class="section-title">What does keryx do?</h2>
-    <p class="section-lead">After each reply, keryx says its gist out loud in one or two sentences: what happened, and what Claude needs from you. It also speaks permission prompts, and it stops talking when you send a new prompt. A local model writes the gist and a local voice speaks it. With the default settings no reply leaves your machine; only setup goes online, to download the voice model and Python packages.</p>
+    <p class="section-lead">After each reply, keryx says its gist out loud in one or two sentences: what happened, and what Claude needs from you. It also speaks permission prompts, and each line plays to its end, even when you send a new prompt. A local model writes the gist and a local voice speaks it. With the default settings no reply leaves your machine; only setup goes online, to download the voice model and Python packages.</p>
   </div>
 </section>
 
