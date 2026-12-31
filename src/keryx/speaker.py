@@ -57,7 +57,7 @@ class Voices(Protocol):
 
 class SpeechQueue(Protocol):
     def submit(self, utt: Utterance) -> None: ...
-    def stop(self, session: str | None = None, terminal: str = "") -> None: ...
+    def stop(self) -> None: ...
     def claim(
         self, holder: str, source: str, voice: str | None = None, face: str | None = None
     ) -> VoiceSpec | None: ...
@@ -79,7 +79,6 @@ class Utterance:
     cancelled: threading.Event = field(default_factory=threading.Event)
     line: str | None = None  # the words to say, once shortened
     voice: VoiceSpec | None = None  # None: the configured voice
-    started: bool = False  # synthesis has begun
     heard: bool = False  # its first sentence has started playing
     announced: bool = False  # its source name was heard before the line
     always_announce: bool = False  # a replay repeats the name it was first heard with
@@ -176,10 +175,9 @@ class Speaker:
         with self._synth_lock:
             return render_wav(text, path, spec, self._voice, self._pronounce)
 
-    def stop(self, session: str | None = None, terminal: str = "") -> None:
-        """Cancel queued and playing speech, for one session and its terminal, which a
-        `/clear` or a resume leaves speaking under the old session, or (None) for all."""
-        self._cancel(lambda u: session is None or _owned(u, session, terminal))
+    def stop(self) -> None:
+        """Cancel queued and playing speech."""
+        self._cancel(lambda u: True)
 
     def _cancel(self, doomed: Callable[[Utterance], bool]) -> None:
         with self._cond:
@@ -218,7 +216,6 @@ class Speaker:
                 return None
             utt = waiting.pop(0)
             if synth:
-                utt.started = True
                 self._synthesizing = True  # in the same lock as the pop, so quiet never flickers
             return utt
 
@@ -251,9 +248,9 @@ class Speaker:
         if last is None or not last.line:
             return False
         # Cut off what that session is saying now, so the replay is not heard after it.
-        # Speech not yet started, such as a reply new from the summarizer, was never heard
-        # and plays before the replay, which queues behind it.
-        self._cancel(lambda u: u.started and _owned(u, last.session, last.terminal))
+        # A line not heard yet, synthesized or not, plays before the replay, which queues
+        # behind it.
+        self._cancel(lambda u: u.heard and _owned(u, last.session, last.terminal))
         self.submit(dataclasses.replace(last, cancelled=threading.Event()))
         return True
 

@@ -48,7 +48,7 @@ The same `keryx` binary runs from a shell:
 | `keryx voice [NAME]` | Preview the voices and pick one by ear, or set the one named (name or number) |
 | `keryx voices [N]` | Play a line in each of the first N voices in the catalogue (default 8) |
 | `keryx volume [0-100]` | Show or set speech volume (`0` to `100`, default `100`); applies from the next sentence synthesized, a few behind what is playing |
-| `keryx stop` | Cut off current speech |
+| `keryx stop` | Cut off what is being said and drop what waits; later replies are spoken |
 | `keryx daemon` | Run the speech daemon in the foreground |
 
 ## Say that again

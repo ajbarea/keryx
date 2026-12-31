@@ -4,10 +4,11 @@ import type { Register } from 'claude-code'
 export const SUBCOMMANDS: Record<string, string> = {
   on: 'turn speech back on; the next prompt starts the daemon',
   off: 'stop speech, shut the daemon down and free its VRAM',
+  stop: 'stop what is being said and what waits; later replies are spoken',
   again: "say this terminal's last line again",
   status: 'show settings, daemon state and setup checks',
 }
-const USAGE = ['Usage: /keryx on | off | again | status', ...Object.entries(SUBCOMMANDS).map(([k, v]) => `  ${k}: ${v}`)].join('\n')
+const USAGE = ['Usage: /keryx on | off | stop | again | status', ...Object.entries(SUBCOMMANDS).map(([k, v]) => `  ${k}: ${v}`)].join('\n')
 // `keryx on` may build the venv on its first run, which takes minutes.
 const RUN_TIMEOUT_MS = 10 * 60_000
 
@@ -16,8 +17,8 @@ export const register: Register = on => {
     // Immediate, so /keryx off cuts speech while Claude is still working.
     await $.command.register({
       name: 'keryx',
-      description: 'keryx speech: on, off, again or status',
-      argumentHint: '[on|off|again|status]',
+      description: 'keryx speech: on, off, stop, again or status',
+      argumentHint: '[on|off|stop|again|status]',
       immediate: true,
     })
     return next(e)

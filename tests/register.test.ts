@@ -32,11 +32,11 @@ describe('/keryx', () => {
     await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
     expect(registered).toHaveLength(1)
     expect(registered[0]).toEqual(
-      expect.objectContaining({ name: 'keryx', argumentHint: '[on|off|again|status]', immediate: true }),
+      expect.objectContaining({ name: 'keryx', argumentHint: '[on|off|stop|again|status]', immediate: true }),
     )
   })
 
-  for (const sub of ['on', 'off', 'again', 'status']) {
+  for (const sub of ['on', 'off', 'stop', 'again', 'status']) {
     test(`/keryx ${sub} runs the CLI and shows its output`, async ($, on) => {
       const { runs } = engine(on, { stdout: `did ${sub}\n` })
       const out = await $.command.run(run(` ${sub} `))
@@ -53,7 +53,7 @@ describe('/keryx', () => {
     const { runs } = engine(on)
     for (const args of ['', 'loud', 'off now', 'constructor']) {
       const out = await $.command.run(run(args))
-      expect(out.text).toContain('Usage: /keryx on | off | again | status')
+      expect(out.text).toContain('Usage: /keryx on | off | stop | again | status')
     }
     expect(runs).toEqual([])
   })

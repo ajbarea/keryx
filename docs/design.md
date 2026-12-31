@@ -161,15 +161,12 @@ Python, 0.17 s for a real replay. Python matches the whole prompt against a stri
 so "say that again in Spanish" still goes to Claude, then asks the daemon to say the
 terminal's last line again in the same voice and blocks the prompt. With nothing to replay
 (no daemon, or nothing said yet) the prompt goes to Claude, which can answer it itself. The
-asynchronous prompt hook sees the same phrase and sends a stop that does not interrupt, warm the
-summarizer or record its prompt, since an answered replay starts no turn and must not make the
-earlier reply stale. When nothing is replayed the replay hook sends the full stop itself. If the
-replay hook times out, Claude's reply to that prompt is dropped as stale. Holding the prompt
-provisionally instead was tried and let a late hook promote an old prompt over a newer one; prompt
-ids carry no order to tell them apart. The screen reads `prompt` or `user_input` as Python does, and prompts over 60
+asynchronous prompt hook sees the same phrase and does not warm the summarizer, since an answered
+replay starts no turn. When nothing is replayed the replay hook sends the full request itself. The
+screen reads `prompt` or `user_input` as Python does, and prompts over 60
 characters are never replays, so the screen's 80-character caps cannot turn one away.
 A line becomes the one to say again when its first sentence starts to play, not when it is
-synthesized, and a replay cuts off only speech that has started, so a reply still queued is
+synthesized, and a replay cuts off only a line that is being heard, so a reply still queued is
 heard before it. `keryx again` from a
 shell outside Claude Code has no terminal to look up and says the newest line.
 
@@ -222,11 +219,15 @@ unduck started a new player that restored it 3.1 s later. AJ confirmed the 25% l
   runs each, 2026-10-02. `SessionStart` starts the daemon if needed and preloads the
   summarizer. A daemon from another keryx version (0.1.0 has no `warm` op) is retired and
   replaced with the current code. `Stop` sends the reply. `Notification` sends permission
-  and elicitation prompts. `UserPromptSubmit` stops that session's speech, starts the daemon if needed, and
+  and elicitation prompts. `UserPromptSubmit` starts the daemon if needed, and
   preloads the summarizer, since a reply is coming.
 - **One daemon per config folder** on a Unix socket, guarded by a lock file so a second daemon
   exits instead of taking over the socket.
-- **One queue** serves every session. A new prompt cancels only that session's speech.
+- **One queue** serves every session, and each line in it plays to its end. Until 0.14.0 a new prompt
+  cancelled its session's speech. Claude Code sends that event for background-task notices and
+  scheduled prompts too, so replies nobody had answered were cut. In 23 minutes of one evening
+  (2026-12-31), 4 of an orchestrator's 7 replies got such a stop 7 to 13 s after they were ready
+  (#115). A stop is now only what someone asks for: `/keryx stop`.
 - **Cold start.** Loading `gemma3:4b` took 4 to 14 s with the model file in the page cache,
   34 s while models were downloading, and 44 s read from disk after a night idle. Ollama
   aborts a load when its client hangs up, so the summarizer loads the model first under a
@@ -255,9 +256,8 @@ unduck started a new player that restored it 3.1 s later. AJ confirmed the 25% l
   10 GB). The probes took 80 to 83 ms together, run only for a reply long enough to summarize, and not at all with both thresholds at `0`. A reply that arrives while keryx's own preload is loading the model waits for it, since that load is what the probes would read as low memory.
 - **Headless sessions** (`claude -p` and the SDK, whose `CLAUDE_CODE_ENTRYPOINT` starts
   with `sdk`) stay silent.
-- **Late replies.** Hooks run async, so a reply's hook can land after the next prompt's.
-  Each request carries its `prompt_id`, and the daemon drops a reply from an older prompt
-  than the session's latest.
+- **Late replies.** Hooks run async, so a reply's hook can land after the next prompt's. It is
+  spoken all the same.
 - **Off frees the GPU**: `/keryx off` shuts the daemon down and unloads the summarizer,
   freeing 4,464 MiB measured (3,791 for `gemma3:4b`, the rest Kokoro).
   With two summarizer models and Kokoro loaded, the GPU sat at 7.6 of 8 GB and one reply took

@@ -61,12 +61,11 @@ def test_missing_entrypoint_counts_as_interactive():
     assert request_for(stop(), "") is not None
 
 
-def test_prompt_submit_stops_that_session():
+def test_prompt_submit_announces_a_prompt():
     event = {"hook_event_name": "UserPromptSubmit", "session_id": "s9", "prompt_id": "p9"}
     expected = {
-        "op": "stop",
+        "op": "prompt",
         "session": "s9",
-        "prompt": "p9",
         "terminal": "",
         "source": "",
         "warm": True,
@@ -252,17 +251,15 @@ def test_a_replay_request_holds_back_what_only_a_real_turn_needs():
         "prompt": "say that again",
     }
     request = request_for(event, "cli")
-    # No prompt id: an answered replay starts no turn, so the earlier reply is not stale.
-    # No warm: nothing is coming for the summarizer.
+    # No warm: an answered replay starts no turn, so nothing is coming for the summarizer.
     assert request is not None
-    assert request["interrupt"] is False
-    assert "prompt" not in request and "warm" not in request
+    assert request["op"] == "prompt" and "warm" not in request
 
 
 def test_a_replay_phrase_in_user_input_is_held_back_too():
     event = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "user_input": "pardon?"}
     request = request_for(event, "cli")
-    assert request is not None and request["interrupt"] is False
+    assert request is not None and "warm" not in request
 
 
 def test_a_replay_phrase_in_a_headless_session_is_not_a_replay_event():
@@ -281,10 +278,10 @@ def test_a_long_prompt_is_never_a_replay_request():
     assert not is_replay("say that again" + " " * MAX_REPLAY_CHARS)
 
 
-def test_an_ordinary_prompt_interrupts():
+def test_an_ordinary_prompt_loads_the_summarizer():
     event = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "fix it"}
     request = request_for(event, "cli")
-    assert request is not None and "interrupt" not in request
+    assert request is not None and request["warm"] is True
 
 
 def test_a_curly_apostrophe_is_still_a_replay_request():
@@ -318,13 +315,12 @@ def test_agy_stop_payload_reads_transcript(tmp_path):
         "kind": "reply",
         "text": "All tests pass successfully.",
         "session": "conv-123",
-        "prompt": "",
         "terminal": "",
         "source": tmp_path.name,
     }
 
 
-def test_agy_pre_invocation_stops_and_warms(tmp_path):
+def test_agy_pre_invocation_warms(tmp_path):
     agy_event = {
         "hookEventName": "PreInvocation",
         "conversationId": "conv-456",
@@ -333,9 +329,8 @@ def test_agy_pre_invocation_stops_and_warms(tmp_path):
     }
     req = request_for(agy_event, "")
     assert req == {
-        "op": "stop",
+        "op": "prompt",
         "session": "conv-456",
-        "prompt": "",
         "terminal": "",
         "source": tmp_path.name,
         "warm": True,
@@ -350,8 +345,7 @@ def test_agy_pre_invocation_replay_phrase():
     }
     req = request_for(agy_event, "")
     assert req is not None
-    assert req["op"] == "stop"
-    assert req["interrupt"] is False
+    assert req["op"] == "prompt" and "warm" not in req
 
 
 def test_agy_session_start(tmp_path):

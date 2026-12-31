@@ -58,9 +58,8 @@ reliably. A fresh `powershell.exe` costs 309 to 444 ms, so one process stays ope
 
 ## Sessions and terminals
 
-- A new prompt cancels speech owned by that session or by the same terminal.
-- Each request carries a `prompt_id`. Hooks run async, so a reply's hook can land after the
-  next prompt's, and the daemon drops a reply from an older prompt than the session's latest.
+- A new prompt cancels nothing: what is being said plays to its end and what waits is still said.
+  Only `keryx stop`, `keryx off`, a newer keryx taking over, and a replay cut speech off.
 - A terminal is its Claude Code process, found as the hook's nearest ancestor named `claude` or `claude-code`. An npm install,
   which runs as `node .../@anthropic-ai/claude-code/cli.js`, counts too, and so does an Antigravity
   process (`agy`, `antigravity` or `antigravity-cli`).

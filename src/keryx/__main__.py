@@ -638,7 +638,7 @@ def main(argv: list[str] | None = None) -> int:
         if replayed:
             print(json.dumps({"decision": "block", "reason": "keryx: saying that again"}))
             return 0
-        # Claude answers, so this prompt is the turn the held-back stop request stood for.
+        # Claude answers, so a reply is coming: the full request, which loads the summarizer.
         with contextlib.suppress(OSError, ValueError):
             client.send(hook.prompt_request(event))
         return 0
@@ -692,8 +692,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd == "stop":
-        with contextlib.suppress(OSError):
+        try:
             client.send({"op": "stop"})
+        except (OSError, ValueError):  # no daemon or a truncated reply
+            print("keryx is not running")
+            return 0
+        print("speech stopped")
         return 0
 
     if cmd == "daemon":
