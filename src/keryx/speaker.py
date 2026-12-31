@@ -45,6 +45,7 @@ PLAY_AHEAD = 2  # sentences on disk, waiting to be played
 HOLD_SECONDS = 120.0
 # Other apps come back up after this much quiet, so the music does not pump between lines.
 UNDUCK_AFTER = 1.0
+SHORTEN_WAIT = 5.0  # seconds `close` waits for the summarizer
 KEEP_WAIT = 2.0  # seconds `close` waits for replies being kept, on a hung drive say
 LAST_LINES = 64  # holders whose last line can be said again
 ANNOUNCEMENTS = 32  # synthesized repo names kept
@@ -231,7 +232,10 @@ class Speaker:
             self._closed = True
             self._cond.notify_all()
         deadline = time.monotonic() + timeout
-        for t in self._threads:
+        shortener, *others = self._threads
+        # A model being loaded cannot be interrupted, and nothing waits for its answer any more.
+        shortener.join(min(SHORTEN_WAIT, timeout))
+        for t in others:
             t.join(max(0.0, deadline - time.monotonic()))
         deadline = time.monotonic() + KEEP_WAIT
         for keeper in (self._replies, self._history):
@@ -323,25 +327,29 @@ class Speaker:
     def _synth_loop(self) -> None:
         while (utt := self._next(self._pending, synth=True)) is not None:
             try:
-                line = "" if utt.cancelled.is_set() else self._text(utt)
-                sentences = split_sentences(line)
-                if sentences and utt.source:
-                    # Whether it is said is decided as it comes up to play.
-                    self._clip(utt, f"{utt.source}:", announcement=True)
-                said: list[tuple[np.ndarray, int]] = []
-                for sentence in sentences:
-                    if not self._room(utt) or utt.cancelled.is_set():
-                        break
-                    audio = self._clip(utt, sentence)
-                    # A notice's audio is not held to the end of its text.
-                    if audio is not None and utt.kind == "reply":
-                        said.append(audio)
-                self._keep(utt, said)
+                self._synthesize(utt)
             except Exception:
                 failed("clip.synth_failed", f"could not synthesize {len(utt.text)} chars", utt)
             finally:
                 self._made(_Clip(utt))
         self._made_q.put(None)
+
+    def _synthesize(self, utt: Utterance) -> None:
+        """Apart from the loop, so that no audio outlives it while the thread waits."""
+        line = "" if utt.cancelled.is_set() else self._text(utt)
+        sentences = split_sentences(line)
+        if sentences and utt.source:
+            # Whether it is said is decided as it comes up to play.
+            self._clip(utt, f"{utt.source}:", announcement=True)
+        said: list[tuple[np.ndarray, int]] = []
+        for sentence in sentences:
+            if not self._room(utt) or utt.cancelled.is_set():
+                break
+            audio = self._clip(utt, sentence)
+            # A notice's audio is not held to the end of its text.
+            if audio is not None and utt.kind == "reply":
+                said.append(audio)
+        self._keep(utt, said)
 
     def _keep(self, utt: Utterance, said: list[tuple[np.ndarray, int]]) -> None:
         """Keep a reply's clip: without its repo name, and as far as it was synthesized when cut

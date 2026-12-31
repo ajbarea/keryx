@@ -21,6 +21,7 @@ class Background:
         self._todo: queue.Queue[Job | None] = queue.Queue(waiting)
         self._threaded = threaded
         self._thread: threading.Thread | None = None
+        self._starting = threading.Lock()
         self._closed = False
 
     def run(self, job: Job) -> None:
@@ -30,9 +31,10 @@ class Background:
         if not self._threaded:
             self._do(job)
             return
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._work, name=self._name, daemon=True)
-            self._thread.start()
+        with self._starting:
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._work, name=self._name, daemon=True)
+                self._thread.start()
         try:
             self._todo.put_nowait(job)
         except queue.Full:
