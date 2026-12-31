@@ -678,8 +678,13 @@ def test_an_index_another_program_holds_open_is_written_at_the_next_reply(
     assert [e["at"] for e in index(replies)] == [1]
 
 
+@pytest.mark.parametrize("last_first", [False, True])
 @pytest.mark.parametrize("restart", [None, 0, 1, 2])
-def test_replies_from_a_clock_that_ran_ahead_go_before_new_ones(replies, small, restart):
+def test_replies_from_a_clock_that_ran_ahead_go_before_new_ones(
+    replies, small, monkeypatch, restart, last_first
+):
+    listdir = os.listdir  # in any order: the file system's choice
+    monkeypatch.setattr(os, "listdir", lambda *a: sorted(listdir(*a), reverse=last_first))
     now = round(time.time())
     ahead = now + 30 * 86400
     h = kept(replies, 400)
@@ -692,7 +697,7 @@ def test_replies_from_a_clock_that_ran_ahead_go_before_new_ones(replies, small, 
         h.keep(S2, [tone(0.1)], f"Now {n}.", now + n)
         assert len(index(replies, S2)) == n + 1, "none said since has gone"
         if n == 0:
-            assert [e["at"] for e in index(replies)] == [now] * 3, "readers are told"
+            assert [e["at"] for e in index(replies)] == [now - 1] * 3, "readers are told"
         assert not (replies / S3).exists() and (replies / S1).exists() == (n < 3)
 
 
@@ -941,10 +946,15 @@ def test_the_new_reply_is_never_the_one_to_go(replies, small):
     (replies / S1 / "notes.txt").write_bytes(b"x")
     h.keep(S2, [tone(0.1)], "Now.", 1000)
     assert [e["at"] for e in index(replies, S2)] == [1000]
-    assert [e["at"] for e in index(replies)] == [1000, 1000], "the index tells of the new times"
+    assert [e["at"] for e in index(replies)] == [999, 999], "the index tells of the new times"
 
 
-def test_replies_of_one_time_keep_their_order_over_a_restart(replies, small):
+@pytest.mark.parametrize("last_first", [False, True])
+def test_replies_of_one_time_keep_their_order_over_a_restart(
+    replies, small, monkeypatch, last_first
+):
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda *a: sorted(listdir(*a), reverse=last_first))
     h = kept(replies, 600)
     for n in range(6):
         h.keep(S1, [tone(0.1)], f"Reply {n}.", 1000 + n)
@@ -952,9 +962,8 @@ def test_replies_of_one_time_keep_their_order_over_a_restart(replies, small):
     h = kept(replies, 600)
     for n in range(2):
         h.keep(S2, [tone(0.1)], f"Later {n}.", 2000 + n)
-    # A reply of S2 has the same time, and which session comes first there is the disk's to say.
     left = {mark_of(f"Reply {n}."): n for n in range(6)}
-    assert [left[e["mark"]] for e in index(replies)] in ([2, 3, 4, 5], [3, 4, 5])
+    assert [left[e["mark"]] for e in index(replies)] == [3, 4, 5]
 
 
 @pytest.mark.parametrize("what", ["write", "mkdir"])
