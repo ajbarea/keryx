@@ -1,5 +1,11 @@
 # IMPL
 
+## Branch ci/skips-declared: in CI, a test that skips fails the run unless a list names it (ajbarea/techne#763)
+
+- **Slice**: `tests/ci_skips.py` is techne's copy (edit it there). `tests/ci-skips.toml` declares the one skip CI has (a clip played through Windows PowerShell).
+- **Verify**: `CI=true uv run pytest tests/test_ci_skips.py`
+- **Next**: review, CI, then the orchestrator merges.
+
 ## Branch feat/keep-replies-174: every spoken reply is kept as a small Opus file (#174)
 
 - **Slice**: third of four (#180, the first, is merged). `docs/reply-clips.md`, "Every spoken reply", is the contract

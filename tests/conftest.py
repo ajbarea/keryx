@@ -5,6 +5,9 @@ import pytest
 from keryx.config import Config
 from keryx.summarize import OllamaClient
 
+# In CI, a skip that ci-skips.toml does not name fails the run.
+pytest_plugins = ["ci_skips"]
+
 # Two defaults are the live daemon's own: the audio folder, where a player writes its ducker, a
 # speaker its clips, and an exiting daemon deletes them; and the Ollama server, whose model
 # `keryx off` unloads. A test gets others, before any module reads them: a folder on a Windows
