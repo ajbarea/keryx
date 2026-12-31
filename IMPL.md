@@ -1,5 +1,18 @@
 # IMPL
 
+## Branch feat/keep-replies-174: every spoken reply is kept as a small Opus file (#174)
+
+- **Slice**: third of four, on top of feat/clip-ready-173 (#180): rebase onto main once that is merged. `docs/reply-clips.md`,
+  "Every spoken reply", is the contract ajbarea/klepsydra#1284 reads.
+- **Done**: `history.py` (`ReplyHistory`): `replies/<session id>/<mark>.opus` and `index.json`, on a thread of its own
+  (`background.py`); the oldest go once they pass `reply_history_mb` (500).
+- **Decided**: names are looked up in folders held open (`dir_fd`, `O_NOFOLLOW`), so a link never leads a delete out. Sizes come
+  from the index, since asking the Windows drive takes 1 ms a file; past the limit at the first look they are read from
+  the files. A reply leaves the index before its file goes; one a Windows program holds open goes at the next reply.
+- **Verify**: `uv run pytest tests/test_history.py` (the delete's matrix: kind x name x listed, place x limit). Seen on a real
+  Windows folder: 400 replies over a limit of 100, a file held open by PowerShell.
+- **Next**: review until clean (it deletes), PR. Phone Safari is not tried.
+
 ## Branch feat/clip-ready-173: a reply's clip is ready before its turn to speak (#173)
 
 - **Slice**: first of four, in this order: #173 (here), ajbarea/klepsydra#1283, #174, ajbarea/klepsydra#1284.

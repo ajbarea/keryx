@@ -48,6 +48,8 @@ Windows, reading the WAV that Kokoro wrote to `audio_dir`.
    configured `volume` (0 to 100, read as each clip starts to play; the reply clip keeps the unscaled audio).
 5. **Play.** One long-lived PowerShell process plays each WAV through MCI and reports when
    the clip stops. The WAV must sit on a Windows drive.
+6. **Keep.** With klepsydra, a reply's sound is also saved for its play buttons, on threads speech does not
+   wait for: the latest of each session as a WAV, and every one as a small Opus file ([format](reply-clips.md)).
 
 ## Why playback goes through Windows
 

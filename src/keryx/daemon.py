@@ -43,6 +43,7 @@ from keryx.config import (
     socket_path,
 )
 from keryx.headroom import gpu_free_mb, low_memory, mem_available_mb, model_loaded
+from keryx.history import ReplyHistory
 from keryx.player import WindowsPlayer
 from keryx.procs import process_id
 from keryx.pronounce import Lexicon
@@ -331,7 +332,19 @@ def build_speaker(
     fleet = fleet_dir()
     signal = SpeakingSignal(fleet, cfg.speaking_signal)
     replies = ReplyClips(replies_dir(fleet), cfg.reply_clips)
-    speaker = Speaker(shorten, voice, player, Path(cfg.audio_dir), book, Lexicon(), signal, replies)
+    limit = cfg.reply_history_mb * 1_000_000 if cfg.reply_clips else 0
+    history = ReplyHistory(replies_dir(fleet), limit)
+    speaker = Speaker(
+        shorten,
+        voice,
+        player,
+        Path(cfg.audio_dir),
+        book,
+        Lexicon(),
+        signal,
+        replies,
+        history=history,
+    )
     return speaker, player, warm if client and ollama_keep_alive(cfg.keep_alive) != 0 else None
 
 

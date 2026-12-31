@@ -70,10 +70,11 @@ def fleet_dir(env: Mapping[str, str] | None = None, osrelease: str | None = None
     return Path(data) / APP_ID / "fleet" if data.startswith("/") else None
 
 
-def read_json(path: Path, limit: int) -> object:
-    """What the JSON file `path` holds, at most `limit` bytes of it read; None when it is no
-    regular file. Never waits, on a FIFO say: speech does not wait for klepsydra's folder."""
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+def read_json(path: str | Path, limit: int, folder: int | None = None) -> object:
+    """What the JSON file `path` (in the open `folder`, given one) holds, at most `limit` bytes of
+    it read; None when it is no regular file. Never waits, on a FIFO say: speech does not wait
+    for klepsydra's folder."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
     with os.fdopen(fd, "rb") as f:
         # A FIFO or a device is no record, and a non-blocking read of one can return None.
         return json.loads(f.read(limit)) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else None

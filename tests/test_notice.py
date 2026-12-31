@@ -36,8 +36,8 @@ def start(event: object = None, **env: str) -> str:
 def test_a_variable_that_kept_no_clips_is_told_with_what_to_do():
     path = config_path()
     clips = (
-        " Until then, if you use klepsydra, keryx keeps a sound clip of each session's latest"
-        " reply."
+        " Until then, if you use klepsydra, keryx keeps the sound of every spoken reply on this"
+        " PC, up to 500 MB of it."
     )
     assert start(KERYX_REPLY_CLIPS="0") == (
         "keryx no longer reads KERYX_REPLY_CLIPS. To keep that setting, create"

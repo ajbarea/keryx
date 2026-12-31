@@ -94,6 +94,7 @@ OTHERS = {
     "duck_ratio": "0.9",
     "speaking_signal": "false",
     "reply_clips": "false",
+    "reply_history_mb": "9",
     "audio_dir": "/tmp/elsewhere",
 }
 

@@ -41,8 +41,8 @@ Audio goes through Windows because WSLg's PulseAudio sink suspends when idle and
 or hangs streams ([microsoft/wslg#1392](https://github.com/microsoft/wslg/issues/1392)).
 Audio files rotate through 8 slots in `C:\Windows\Temp\keryx` and are deleted when the
 daemon exits. After a crash or a PC shutdown they stay until the daemon next starts. With
-klepsydra, each session's latest reply is also [kept as a clip](docs/reply-clips.md), which
-keryx does not delete when it exits.
+klepsydra, each spoken reply is also [kept as sound](docs/reply-clips.md), the newest
+500 MB of them, which keryx does not delete when it exits.
 
 ## Requirements
 
@@ -127,6 +127,7 @@ every session, so only the file sets it:
 | `duck_ratio` | `0.25` | The share of their volume ducked apps keep |
 | `speaking_signal` | `true` | Write `speaking.json` into klepsydra's fleet folder while a line plays, when that folder exists ([format](docs/speaking-signal.md)) |
 | `reply_clips` | `true` | Keep each session's latest spoken reply as one WAV in `replies/` beside klepsydra's fleet folder, when that folder exists, for its wall to play again ([format](docs/reply-clips.md)) |
+| `reply_history_mb` | `500` | Keep every spoken reply too, as small Opus files of up to this many MB together, the oldest deleted first ([format](docs/reply-clips.md#every-spoken-reply)). `0` keeps no new ones; `reply_clips: false` neither |
 | `audio_dir` | `/mnt/c/Windows/Temp/keryx` | Where WAVs are written; must be on a Windows drive |
 
 The daemon logs to `~/.local/state/keryx/log/daemon.log`, one JSON object per line, readable only

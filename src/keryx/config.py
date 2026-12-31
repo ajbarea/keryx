@@ -122,6 +122,8 @@ class Config:
     speaking_signal: bool = True
     # Keep each session's latest reply as one WAV beside klepsydra's fleet folder (when it exists).
     reply_clips: bool = True
+    # And every spoken reply as a small Opus file, up to this many MB of them; 0 keeps no new ones.
+    reply_history_mb: int = 500
     # Spoken WAVs are written here because Windows can only play from its own drives.
     audio_dir: str = "/mnt/c/Windows/Temp/keryx"
 

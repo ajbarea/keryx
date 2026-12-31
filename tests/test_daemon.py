@@ -973,7 +973,7 @@ def test_build_speaker_with_keep_alive_zero_skips_prompt_warm_up(tmp_path, monke
 
     for name, fake in {
         "OllamaClient": Client,
-        "Speaker": lambda *a: None,
+        "Speaker": lambda *a, **kw: None,
         "WindowsPlayer": lambda **kw: None,
         "KokoroVoice": lambda *a: type(
             "V", (), {"voice": type("N", (), {"names": ["x"]}), "has": lambda self, n: True}
@@ -1030,7 +1030,7 @@ class _Built:
                     owner.during_warm()
 
         class Sp:
-            def __init__(self, shorten, *a):
+            def __init__(self, shorten, *a, **kw):
                 owner.shorten = shorten
 
         for name, fake in {

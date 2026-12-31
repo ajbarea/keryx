@@ -27,6 +27,7 @@ import numpy as np
 
 from keryx import applog
 from keryx.config import volume_reader
+from keryx.history import ReplyHistory
 from keryx.loudness import apply_volume
 from keryx.player import Player
 from keryx.replies import ReplyClips
@@ -129,13 +130,16 @@ class Speaker:
         signal: SpeakingSignal | None = None,
         replies: ReplyClips | None = None,
         volume: Callable[[], int] | None = None,
+        history: ReplyHistory | None = None,
     ):
         """`voices` picks each session's voice; None speaks everything in the default.
         `pronounce` rewrites each sentence just before synthesis; `signal` tells klepsydra
         which clip is playing; `replies` keeps each session's latest reply for it; `volume`
-        supplies the 0-100 playback volume, read as each clip starts to play."""
+        supplies the 0-100 playback volume, read as each clip starts to play; `history` keeps
+        every reply."""
         self._signal = signal
         self._replies = replies
+        self._history = history
         self._volume = volume or volume_reader()
         self._shorten = shorten
         self._voices = voices
@@ -229,8 +233,10 @@ class Speaker:
         deadline = time.monotonic() + timeout
         for t in self._threads:
             t.join(max(0.0, deadline - time.monotonic()))
-        if self._replies is not None:
-            self._replies.close(time.monotonic() + KEEP_WAIT)
+        deadline = time.monotonic() + KEEP_WAIT
+        for keeper in (self._replies, self._history):
+            if keeper is not None:
+                keeper.close(deadline)
         if self._signal is not None:
             self._signal.clear()
             self._signal.close()
@@ -340,8 +346,14 @@ class Speaker:
     def _keep(self, utt: Utterance, said: list[tuple[np.ndarray, int]]) -> None:
         """Keep a reply's clip: without its repo name, and as far as it was synthesized when cut
         off. A replay is a notice."""
-        if self._replies is not None and utt.kind == "reply":
+        if utt.kind != "reply":
+            return
+        if self._replies is not None:
             self._replies.save(utt.session, said, utt.text, utt.at)
+        if self._history is not None:
+            spec = utt.voice or getattr(self._voice, "voice", None)
+            voice = spec.label() if isinstance(spec, VoiceSpec) else ""
+            self._history.keep(utt.session, said, utt.text, utt.at, voice)
 
     def _room(self, utt: Utterance) -> bool:
         """Wait until more of `utt` may be synthesized; False when it no longer matters."""

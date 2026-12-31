@@ -66,8 +66,8 @@ def notice(cfg: Config) -> str:
     )
     if lost.get("reply_clips") is False:
         message += (
-            " Until then, if you use klepsydra, keryx keeps a sound clip of each session's latest"
-            " reply."
+            " Until then, if you use klepsydra, keryx keeps the sound of every spoken reply on this"
+            " PC, up to 500 MB of it."
         )
     return message
 
