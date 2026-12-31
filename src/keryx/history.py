@@ -120,23 +120,27 @@ class ReplyHistory:
                 entry["seconds"] = round(samples.size / rate, 2)
                 if self._sessions is None:
                     self._look(replies)
-                with contextlib.suppress(FileExistsError):
-                    os.mkdir(session, 0o755, dir_fd=replies)
-                one = self._fresh(replies, session)
-                if one is None:  # rather than write an index without what is there
-                    log.debug("%s's kept replies cannot be read: this one is not kept", session)
-                    return
-                with _folder(session, replies) as folder:
-                    try:
-                        _put(folder, f"{mark}.opus", sound, entry["at"])
-                        self._add(one, entry)
-                        self._stuck.discard((session, mark))
-                    finally:
-                        one.told = False
-                        one.stamp = os.fstat(folder).st_mtime_ns
-                self._trim(replies, entry["at"])
+                try:
+                    self._save(replies, session, entry, sound)
+                except OSError as exc:  # a full disk, say: then a lower limit is all the more due
+                    log.debug("could not write a reply of %s's: %s", session, exc)
+                self._trim(replies, session, mark, entry["at"])
         except Exception as exc:
             log.debug("could not keep a reply of %s's: %s", session, exc)
+
+    def _save(self, replies: int, session: str, entry: dict, sound: bytes) -> None:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(session, 0o755, dir_fd=replies)
+        one = self._fresh(replies, session)
+        if one is None:  # rather than write an index without what is there
+            log.debug("%s's kept replies cannot be read: this one is not kept", session)
+            return
+        one.told = False
+        with _folder(session, replies) as folder:
+            _put(folder, f"{entry['mark']}.opus", sound, entry["at"])
+            one.stamp = os.fstat(folder).st_mtime_ns
+        self._add(one, entry)
+        self._stuck.discard((session, entry["mark"]))
 
     @contextlib.contextmanager
     def _replies(self) -> Generator[int | None]:
@@ -160,8 +164,9 @@ class ReplyHistory:
 
     def _look(self, replies: int) -> None:
         """What an earlier daemon kept, and its litter gone."""
+        names = os.listdir(replies)
         self._sessions = {}
-        for name in os.listdir(replies):
+        for name in names:
             if SESSION.fullmatch(name):
                 self._read(replies, name)
 
@@ -169,19 +174,19 @@ class ReplyHistory:
         """Read the folder of session `name`; None when it is not one of keryx's, or cannot be
         read just now."""
         assert self._sessions is not None
-        self._sessions.pop(name, None)
+        was = self._sessions.pop(name, None)
         self._unread.discard(name)
         try:
             with _folder(name, replies) as folder:
                 stamp = os.fstat(folder).st_mtime_ns
-                kept, told = _kept(folder)
+                kept, told = _kept(folder, was.entries if was else {})
         except OSError as exc:
             if exc.errno not in FOREIGN:
                 self._unread.add(name)
                 log.debug("could not read %s's kept replies: %s", name, exc)
             return None
         one = self._sessions[name] = Session({}, stamp, told)
-        for entry in sorted(kept, key=lambda e: e["at"]):
+        for entry in kept:
             if (name, entry["mark"]) not in self._stuck:  # `_trim` still deletes that one
                 self._add(one, entry)
         return one
@@ -203,15 +208,19 @@ class ReplyHistory:
         one.entries.pop(entry["mark"], None)
         one.entries[entry["mark"]] = entry | {"order": next(self._order)}
 
-    def _trim(self, replies: int, now: float) -> None:
-        """Bring the total under the limit, oldest first, `now` being the time of the reply just
-        kept. A reply leaves its index before its file goes, and what could not be written or
-        deleted the last time is tried again."""
+    def _trim(self, replies: int, session: str, newest: str, now: float) -> None:
+        """Bring the total under the limit, oldest first: `newest` of `session`, of the time `now`,
+        is the reply just kept. A reply leaves its index before its file goes, and what could not
+        be read, written or deleted the last time is tried again."""
         assert self._sessions is not None
+        for name in list(self._unread):
+            self._read(replies, name)
         if self._total() > self._limit:
-            for name in [*self._sessions, *self._unread]:
+            for name in list(self._sessions):
                 if one := self._fresh(replies, name):
                     self._not_ahead(replies, name, one, now)
+            if (one := self._sessions.get(session)) and newest in one.entries:
+                one.entries[newest]["order"] = next(self._order)  # after those of one time with it
             total = self._total()
             oldest = [
                 (e["at"], e["order"], name, mark)
@@ -230,13 +239,15 @@ class ReplyHistory:
             doomed.setdefault(name, []).append(mark)
         changed = doomed.keys() | {name for name, one in self._sessions.items() if not one.told}
         for name in changed:
-            try:
-                self._write(replies, name, doomed.get(name, []))
-            except OSError as exc:
-                if exc.errno in FOREIGN:  # the folder is gone, or something else has its name
-                    self._sessions.pop(name, None)
-                    self._stuck -= {(name, mark) for mark in doomed.get(name, [])}
-                log.debug("could not tidy %s's kept replies: %s", name, exc)
+            one = self._fresh(replies, name)
+            if one is not None:
+                try:
+                    self._write(replies, name, one, doomed.get(name, []))
+                except OSError as exc:
+                    one.told = False
+                    log.debug("could not tidy %s's kept replies: %s", name, exc)
+            elif name not in self._unread:  # the folder is gone, or something else has its name
+                self._stuck -= {(name, mark) for mark in doomed.get(name, [])}
 
     def _not_ahead(self, replies: int, name: str, one: Session, now: float) -> None:
         """Give session `name`'s replies from after `now` that time: a clock that ran ahead and was
@@ -255,34 +266,38 @@ class ReplyHistory:
         assert self._sessions is not None
         return sum(e["bytes"] for one in self._sessions.values() for e in one.entries.values())
 
-    def _write(self, replies: int, name: str, doomed: list[str]) -> None:
+    def _write(self, replies: int, name: str, one: Session, doomed: list[str]) -> None:
         """Session `name`'s index as its entries are now, then the files of `doomed` gone."""
         assert self._sessions is not None
-        one = self._sessions.get(name)
         with _folder(name, replies) as folder:
-            if one is not None:
-                # An index that another program holds open is written at the next reply. The files
-                # go all the same: the limit counts for more than a list that is late.
-                try:
-                    if one.entries:
-                        _put(folder, INDEX, _index(one.entries))
-                    else:
-                        _delete(folder, INDEX)
-                    one.told = True
-                except OSError as exc:
-                    log.debug("could not write the index of %s's replies: %s", name, exc)
+            # An index that another program holds open is written at the next reply. The files
+            # go all the same: the limit counts for more than a list that is late.
+            try:
+                if one.entries:
+                    _put(folder, INDEX, _index(one.entries))
+                else:
+                    _delete(folder, INDEX)
+                one.told = True
+            except OSError as exc:
+                log.debug("could not write the index of %s's replies: %s", name, exc)
             for mark in doomed:
                 try:
                     _delete(folder, f"{mark}.opus")
                     self._stuck.discard((name, mark))
                 except OSError as exc:
                     log.debug("could not delete a reply of %s's: %s", name, exc)
-            if one is not None:
-                one.stamp = os.fstat(folder).st_mtime_ns
-        if one is None or (one.told and not one.entries):
+            one.stamp = os.fstat(folder).st_mtime_ns
+            # One that went since the folder was looked at: that time would hide it for good.
+            if not {f"{mark}.opus" for mark in one.entries} <= set(os.listdir(folder)):
+                one.stamp, one.told = 0, False
+        if one.told and not one.entries:
             self._sessions.pop(name, None)
-            with contextlib.suppress(OSError):  # something else is in it: it stays
+            try:
                 os.rmdir(name, dir_fd=replies)
+            except OSError as exc:
+                # Something else is in it: it stays. Or a program is, and it goes at a later reply.
+                if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
+                    self._sessions[name] = Session({}, 0, False)
 
 
 def opus(samples: np.ndarray, rate: int) -> bytes:
@@ -352,8 +367,9 @@ def _index(entries: dict[str, dict]) -> bytes:
     return (json.dumps({"v": SCHEMA, "replies": replies}, separators=(",", ":")) + "\n").encode()
 
 
-def _kept(folder: int) -> tuple[list[dict], bool]:
-    """An entry for each reply in the open `folder`, and whether its index says just that."""
+def _kept(folder: int, known: dict[str, dict]) -> tuple[list[dict], bool]:
+    """An entry for each reply in the open `folder`, oldest first, and whether its index says just
+    that. `known` are its entries as they were: an index may not have been written since."""
     listed: list = []
     try:
         doc = read_json(INDEX, INDEX_MAX, folder)
@@ -367,32 +383,38 @@ def _kept(folder: int) -> tuple[list[dict], bool]:
         if not isinstance(exc, FileNotFoundError):
             log.debug("an index of kept replies cannot be read, and is made again: %s", exc)
     told = {e["mark"]: e for e in listed if isinstance(e, dict) and isinstance(e.get("mark"), str)}
+    place = {mark: n for n, mark in enumerate(told)}
     kept: list[dict] = []
     now = time.time()
     for name in os.listdir(folder):
         if m := FILE.fullmatch(name):
             if st := _regular(folder, name):
-                kept.append(_entry(m[1], st, told.get(m[1], {})))
+                kept.append(_entry(m[1], st, known.get(m[1], {}), told.get(m[1], {})))
         elif (
             TMP.fullmatch(name) and (st := _regular(folder, name)) and now - st.st_mtime > STALE_TMP
         ):
             with contextlib.suppress(OSError):
                 os.unlink(name, dir_fd=folder)
     # An empty folder is told of too: it is taken away.
-    return kept, bool(kept) and listed == sorted(kept, key=lambda e: e["at"])
+    kept.sort(key=lambda e: (e["at"], place.get(e["mark"], len(place))))
+    return kept, bool(kept) and listed == kept
 
 
-def _entry(mark: str, st: os.stat_result, listed: dict) -> dict:
-    """The index entry of a file, with what an index says of it as it is: its voice, its length and
-    its time to the millisecond, which WSL cuts to whole seconds on a Windows drive."""
+def _entry(mark: str, st: os.stat_result, *told: dict) -> dict:
+    """The index entry of a file, with what the first of `told` that means it as it is says of it:
+    its voice, its length and its time to the millisecond, which WSL cuts to whole seconds on a
+    Windows drive."""
     entry = {"mark": mark, "at": round(st.st_mtime, 3), "bytes": st.st_size}
-    at = listed.get("at")
-    same = isinstance(at, int | float) and entry["at"] <= at < entry["at"] + 1
-    if same and listed.get("bytes") == st.st_size:
+    for listed in told:
+        at = listed.get("at")
+        same = isinstance(at, int | float) and entry["at"] <= at < entry["at"] + 1
+        if not same or listed.get("bytes") != st.st_size:
+            continue
         entry["at"] = at
         if isinstance(listed.get("voice"), str):
             entry["voice"] = listed["voice"]
         seconds = listed.get("seconds")
         if isinstance(seconds, float) and math.isfinite(seconds):
             entry["seconds"] = seconds
+        break
     return entry

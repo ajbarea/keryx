@@ -37,7 +37,7 @@ def test_nothing_is_done_after_the_close_and_closing_twice_is_safe():
         done, bg = [], Background("test", 4, threaded)
         bg.close(time.monotonic() + 5)
         bg.run(lambda done=done: done.append(1))
-        bg.close(time.monotonic() + 5)
+        assert bg.close(time.monotonic() + 5)
         assert done == []
 
 
@@ -48,7 +48,16 @@ def test_what_waits_is_bounded_and_the_close_waits_once():
     for n in range(9):
         bg.run(lambda n=n: (go.wait(10), done.append(n)))
     began = time.monotonic()
-    bg.close(began + 0.4)
+    assert not bg.close(began + 0.4)
     assert 0.3 < time.monotonic() - began < 0.8
     assert bg._todo.full(), "the end could not even be queued"
     go.set()
+
+
+def test_the_close_says_whether_a_job_still_runs():
+    go, busy, bg = threading.Event(), threading.Event(), Background("test", 2)
+    bg.run(lambda: (busy.set(), go.wait(10)))
+    assert busy.wait(5)
+    assert not bg.close(time.monotonic() + 0.05), "it was queued, and the job goes on"
+    go.set()
+    assert bg.close(time.monotonic() + 5)

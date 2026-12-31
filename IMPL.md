@@ -15,6 +15,10 @@
 - **r1** (fresh Opus, f530aef): 2 Blocking (a huge number in one index stopped all keeping; the delete believed the index's
   sizes and times, so it took replies that should stay), 6 Should-fix, 5 Nits. Fixed by the design above, but for one
   nit: a daemon started on a broken config that is put right at once runs with the default limit.
+- **r2** (fresh Opus, 5704cc4): 0 Blocking, 2 Should-fix (a reply the user deleted went unnoticed once an index had been held
+  open, so an older one went too early; a folder that failed to open once was not counted), 6 Nits. All fixed: a folder is
+  looked at again just before its index is written, and what could not be read is tried at every reply. Left: a
+  user who deletes only an `index.json` gets it back with that session's next reply.
 - #180's round 3 nits are here too: the summarizer holds up the exit 5 s at most, no audio outlives its synthesis.
 - **Verify**: `uv run pytest tests/test_history.py` (the delete's matrix: kind x name x listed, place x limit; a kill before each system call). Seen on a real
   Windows folder: 400 replies over a limit of 100, a file held open by PowerShell.

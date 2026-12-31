@@ -964,7 +964,7 @@ def test_audio_waiting_in_memory_is_heard_in_order_and_never_overwritten(tmp_pat
     sp = Speaker(lambda t: t, voice, player, tmp_path)
     for i in range(6):  # 30 sentences, far more than there are slots
         sp.submit(Utterance(" ".join(f"S{i}{n}." for n in range(5)), session=f"s{i}"))
-    wait_for(lambda: len(voice.voices) == 30)  # all of it made during the first clip
+    wait_for(lambda: player.played and len(voice.voices) == 30)  # all made during the first clip
     assert len(player.played) == 1 and len(list(tmp_path.glob("*.wav"))) <= 4
     player.release.set()
     wait_idle(sp, 10)

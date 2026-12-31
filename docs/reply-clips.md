@@ -49,7 +49,7 @@ An older reply never takes a newer one's place: keryx leaves both files alone wh
 
 ## Every spoken reply
 
-`replies/<session id>/<mark>.opus` holds one reply, by its mark: the same sound as the clip (loudness, silences, a reply cut off), as Ogg Opus, mono, about 37 kb/s, 4.6 KB a second. The file's own time is the reply's `at`. Two replies of one session with the same text share a file, the newer one's sound.
+`replies/<session id>/<mark>.opus` holds one reply, by its mark: the same sound as the clip (loudness, silences, a reply cut off), as Ogg Opus, mono, about 37 kb/s, 4.6 KB a second. The file's own time is the reply's `at`, set back by keryx when the clock proves to have run ahead. Two replies of one session with the same text share a file, the newer one's sound.
 
 `replies/<session id>/index.json` lists them for readers, oldest first. keryx goes by the files, so an index that is stale, broken or gone deletes nothing and is made again:
 
