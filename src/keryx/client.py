@@ -82,7 +82,7 @@ LOCK_BUSY_EXIT = 75
 RETIRE_WAIT_SECONDS = 10.0
 
 # What `keryx off` takes at most, for the daemon and then the model server. Well over what a daemon
-# takes to end: 5 s for a client that stalls, then up to 17 s to close.
+# takes to end: 5 s for a client that stalls, then up to 20 s to close.
 OFF_WAIT_SECONDS = 30.0
 
 # Rendering a multi-sentence reply on a CPU without a GPU (or behind another sentence) takes

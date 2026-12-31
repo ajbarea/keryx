@@ -26,7 +26,7 @@ keryx keeps each session's latest spoken reply as one WAV beside klepsydra's fle
 | `at` | float | Epoch seconds when keryx was given the reply |
 | `bytes` | int | The clip's size. `0`: this reply has nothing to hear, and no clip is coming. Absent: its clip is being made |
 
-keryx writes the mark twice: without `bytes` as soon as it is given the reply, and again with the clip. A session that does not speak gets neither, so a reader knows from the first one that a voice is on its way. A daemon that ends in between leaves that mark as it is: stop waiting a minute after `at`.
+keryx writes the mark twice: without `bytes` as soon as it is given the reply, and again with the clip. A session that does not speak gets neither, so a reader knows from the first one that a voice is on its way. A daemon that ends in between, or a clip that cannot be written, leaves that mark as it is: stop waiting a minute after the mark file was written.
 
 The **mark** is made from the reply's text as the agent wrote it (`last_assistant_message` in the Stop hook, the text in the transcript), not from the shortened words that are spoken:
 
@@ -43,14 +43,14 @@ A reader that keeps only the first 8,000 characters of a reply can make the mark
 | ``Tests pass.\n\n- `café` ☕ is\tfixed\n`` | `8680a91da765cb6f51554668b2452e05` |
 | `ab ` 4,000 times | `01e924b307eb7d8d58ca3576a2709b80` |
 
-A clip and its mark are two files, so they change one after the other: the mark first. **A mark says what the clip beside it holds only when `bytes` is that clip's size.** When it is not, the clip is an earlier reply's, or was written by an older keryx, which writes no mark: treat it as a clip with no mark. That can last until the session's next reply: a clip another program holds open against replacing stays behind its new mark.
+A clip and its mark are two files, so they change one after the other: the mark first. **A mark says what the clip beside it holds only when `bytes` is that clip's size.** When it is not, the clip is an earlier reply's, or was written by an older keryx, which writes no mark: treat it as a clip with no mark (for the reply the mark names, its own clip may be an instant away: wait as for one being made). That can last until the session's next reply: a clip another program holds open against replacing stays behind its new mark.
 
 An older reply never takes a newer one's place: keryx leaves both files alone when the mark there has a later `at` (one ahead of the clock does not count).
 
 ## Lifetime
 
 - A clip and its mark are written to `tmp-<pid>-<session id>.wav` and `.json` in the same folder, then moved over the old ones with `os.replace`, so a reader sees the old file or the new one.
-- After each write keryx keeps the files of the 32 sessions with the newest clips (or marks, where there is no clip) by modification time and deletes the rest. It also deletes its own temp files older than a minute. Other files in the folder are left alone.
+- After each clip keryx keeps the files of the 32 sessions it wrote for last, by modification time, and deletes the rest. It also deletes its own temp files older than a minute. Other files in the folder are left alone.
 - Writes happen in order on one background thread. When the daemon exits it waits two seconds at most for them.
 - Any write error is logged at debug and dropped; speech is unaffected.
 

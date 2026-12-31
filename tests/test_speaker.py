@@ -1126,3 +1126,21 @@ def test_a_slot_that_cannot_be_written_does_not_silence_later_speech(tmp_path, c
     assert list(sp.spoken) == ["Second."]
     assert sp._unplayed == 0 and sp._quiet()
     assert [r for r in caplog.records if getattr(r, "event", None) == "clip.write_failed"]
+
+
+def test_closing_waits_once_for_all_its_threads(tmp_path):
+    go, busy = threading.Event(), threading.Event()
+
+    class Hung(FakeVoice):
+        def synth(self, text, voice=None):
+            busy.set()
+            go.wait(10)
+            return super().synth(text, voice)
+
+    sp = Speaker(lambda t: t, Hung(), FakePlayer(), tmp_path)
+    sp.submit(Utterance("One.", kind="notice"))
+    assert busy.wait(5)
+    began = time.monotonic()
+    sp.close(0.5)
+    assert 0.4 < time.monotonic() - began < 1.0
+    go.set()

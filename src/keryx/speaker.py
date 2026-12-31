@@ -44,6 +44,7 @@ PLAY_AHEAD = 2  # sentences on disk, waiting to be played
 HOLD_SECONDS = 120.0
 # Other apps come back up after this much quiet, so the music does not pump between lines.
 UNDUCK_AFTER = 1.0
+KEEP_WAIT = 2.0  # seconds `close` waits for replies being kept, on a hung drive say
 LAST_LINES = 64  # holders whose last line can be said again
 ANNOUNCEMENTS = 32  # synthesized repo names kept
 
@@ -69,7 +70,7 @@ class SpeechQueue(Protocol):
     def pin(self, holder: str, label: str) -> bool: ...
     def knows(self, spec: VoiceSpec) -> bool: ...
     def again(self, holder: str) -> bool: ...
-    def close(self, timeout: float = 5.0) -> None: ...
+    def close(self, timeout: float = 15.0) -> None: ...
     def idle(self) -> bool: ...
     def render(self, text: str, path: Path, voice: VoiceSpec | None = None) -> float: ...
 
@@ -220,14 +221,16 @@ class Speaker:
                 self._keep(utt, [])
             self._cond.notify_all()  # a long text may be waiting for room
 
-    def close(self, timeout: float = 5.0) -> None:
+    def close(self, timeout: float = 15.0) -> None:
+        """End the threads, waiting `timeout` seconds at most for all of them together."""
         with self._cond:
             self._closed = True
             self._cond.notify_all()
+        deadline = time.monotonic() + timeout
         for t in self._threads:
-            t.join(timeout)
+            t.join(max(0.0, deadline - time.monotonic()))
         if self._replies is not None:
-            self._replies.close()
+            self._replies.close(time.monotonic() + KEEP_WAIT)
         if self._signal is not None:
             self._signal.clear()
             self._signal.close()

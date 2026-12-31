@@ -12,15 +12,13 @@ import hashlib
 import json
 import logging
 import os
-import queue
 import re
-import threading
 import time
-from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
+from keryx.background import Background
 from keryx.speaking import read_json
 from keryx.voice import write_wav
 
@@ -36,7 +34,6 @@ KEPT = re.compile(rf"({SESSION.pattern})\.(wav|json)")
 TMP = re.compile(rf"tmp-\d+-{SESSION.pattern}\.(?:wav|json)")
 MARKED_CHARS = 4000  # of a reply's text that its mark covers; klepsydra keeps a reply to 8,000
 WAITING = 64  # writes that may wait for a slow drive; past that the newest is dropped
-CLOSE_WAIT = 2.0  # seconds `close` waits for them (a hung drive must not hold up the exit)
 MARK_BYTES_MAX = 4096  # read of a mark's file, which holds about 100
 _BLANK = re.compile(r"[ \t\n\r\f\v]+")
 _LONE = re.compile("[\ud800-\udfff]")
@@ -64,47 +61,23 @@ class ReplyClips:
         """`folder` is `replies_dir(fleet_dir())`; nothing is written unless klepsydra's
         `fleet/` beside it is a real folder. With `background`, one worker thread writes, in
         order: a clip takes a Windows drive a tenth of a second, which speech must not wait."""
-        self._folder = folder
-        self._enabled = enabled and folder is not None
+        self._folder = folder if enabled else None
         self._keep = keep
-        self._todo: queue.Queue[Callable[[], None] | None] = queue.Queue(WAITING)
-        self._worker: threading.Thread | None = None
-        if background and self._enabled:
-            self._worker = threading.Thread(target=self._work, name="keryx-replies", daemon=True)
-            self._worker.start()
+        self._writer = Background("keryx-replies", WAITING, background)
 
     def begin(self, session: str, text: str, at: float) -> None:
         """Say that a clip of the reply `text`, given to keryx `at`, is being made."""
-        self._run(lambda: self._write(session, None, text, at))
+        self._writer.run(lambda: self._write(session, None, text, at))
 
     def save(
         self, session: str, sentences: list[tuple[np.ndarray, int]], text: str, at: float
     ) -> None:
         """Keep `sentences` as the clip of the reply `text`, given to keryx `at`."""
-        self._run(lambda: self._write(session, sentences, text, at))
+        self._writer.run(lambda: self._write(session, sentences, text, at))
 
-    def close(self) -> None:
-        """Let the writes that wait be done, for at most `CLOSE_WAIT`; later ones are dropped."""
-        self._enabled = False
-        if self._worker is not None:
-            with contextlib.suppress(queue.Full):
-                self._todo.put(None, timeout=CLOSE_WAIT)
-            self._worker.join(CLOSE_WAIT)
-
-    def _run(self, write: Callable[[], None]) -> None:
-        if not self._enabled:
-            return
-        if self._worker is None:
-            write()
-            return
-        try:
-            self._todo.put_nowait(write)
-        except queue.Full:
-            log.debug("the replies folder is too slow: a clip was dropped")
-
-    def _work(self) -> None:
-        while (write := self._todo.get()) is not None:
-            write()
+    def close(self, deadline: float) -> None:
+        """Let the writes that wait be done, until `deadline` (monotonic); drop later ones."""
+        self._writer.close(deadline)
 
     def _write(
         self, session: str, sentences: list[tuple[np.ndarray, int]] | None, text: str, at: float
@@ -193,8 +166,9 @@ def _marked_at(mark: Path) -> float:
 
 
 def _written(files: dict[str, os.DirEntry[str]]) -> float:
-    """When a session's clip was written, or its mark where there is no clip."""
-    try:
-        return (files.get("wav") or files["json"]).stat().st_mtime
-    except OSError:
-        return 0.0
+    """When keryx last wrote for a session: its clip, or the mark of one being made."""
+    newest = 0.0
+    for entry in files.values():
+        with contextlib.suppress(OSError):
+            newest = max(newest, entry.stat().st_mtime)
+    return newest

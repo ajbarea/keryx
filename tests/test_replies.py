@@ -248,6 +248,18 @@ def test_a_mark_with_no_clip_counts_as_a_session_kept(klepsydra):
     assert files(klepsydra / "replies") == sorted([f"{sessions[1]}.json", *both(sessions[2])])
 
 
+def test_a_session_whose_clip_is_being_made_is_not_the_oldest(klepsydra):
+    clips, folder = files_of(replies_dir(klepsydra / "fleet"), keep=2), klepsydra / "replies"
+    s0, s1, s2 = (f"0000000{i}-0000-4000-8000-000000000000" for i in range(3))
+    for i, s in enumerate((s0, s1)):
+        keep(clips, s, [tone(240)], "Old.", 1000.0)
+        for f in both(s):
+            os.utime(folder / f, (1000 + i, 1000 + i))
+    clips.begin(s0, "New.", 1001.0)
+    keep(clips, s2, [tone(240)])
+    assert files(folder) == sorted([*both(s0), *both(s2)])
+
+
 def test_a_reply_is_announced_before_its_clip_is_made(klepsydra):
     clips, clip = files_of(replies_dir(klepsydra / "fleet")), klepsydra / "replies" / f"{S1}.wav"
     keep(clips, S1, [tone(240)], "Old.", 1000.0)
@@ -281,7 +293,7 @@ def test_writes_wait_for_no_one_and_closing_finishes_them(klepsydra, monkeypatch
         keep(clips, S1, [tone(240 * (n + 1))], f"Reply {n}.", 1000.0 + n)
     assert time.monotonic() - began < 1
     go.set()
-    clips.close()
+    clips.close(time.monotonic() + 5)
     assert marked(klepsydra)["mark"] == mark_of("Reply 2."), "in order, and all of them"
     assert files(klepsydra / "replies") == both(S1)
     keep(clips, S2, [tone(240)])
@@ -291,16 +303,17 @@ def test_writes_wait_for_no_one_and_closing_finishes_them(klepsydra, monkeypatch
 def test_a_hung_drive_holds_up_neither_speech_nor_the_exit(klepsydra, monkeypatch):
     from keryx import replies
 
-    go = threading.Event()
-    monkeypatch.setattr(replies, "write_wav", lambda *a: go.wait(10))
-    monkeypatch.setattr(replies, "CLOSE_WAIT", 0.1)
+    go, busy = threading.Event(), threading.Event()
+    monkeypatch.setattr(replies, "write_wav", lambda *a: (busy.set(), go.wait(10)))
     clips = ReplyClips(replies_dir(klepsydra / "fleet"))
-    began = time.monotonic()
+    keep(clips, S1, [tone(240)], "Done.", 999.0)
+    assert busy.wait(5)
     for n in range(replies.WAITING * 2):
         keep(clips, S1, [tone(240)], "Done.", 1000.0 + n)
-    assert clips._todo.qsize() == replies.WAITING, "what waits is bounded"
-    clips.close()
-    assert time.monotonic() - began < 2
+    assert clips._writer._todo.qsize() == replies.WAITING, "what waits is bounded"
+    began = time.monotonic()
+    clips.close(began + 0.5)
+    assert 0.4 < time.monotonic() - began < 0.9, "one wait, for the queue and the write together"
     go.set()
 
 
