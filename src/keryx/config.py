@@ -129,6 +129,8 @@ class Config:
 
     # Not a setting: what is wrong with the file this was loaded from, which turns speech off.
     problem = ""
+    # Shown by `status` only when a fallback was needed. Speech stays on.
+    voice_warning = ""
 
     @classmethod
     def load(cls, env: bool = True) -> Config:
@@ -169,6 +171,10 @@ class Config:
                 setattr(cfg, name, cfg.enabled and wanted if name == "enabled" else wanted)
         if env and (unread := unread_settings()):
             log.warning(not_read(unread))
+        # The catalogue reads the first two letters even for voices outside the stock list.
+        if len(cfg.voice.strip()) < 2:
+            cfg.voice = defaults.voice
+            cfg.voice_warning = f"voice is too short, using {cfg.voice}"
         if keep_alive_seconds(cfg.keep_alive) is None:
             log.warning(
                 "keep_alive %r is not seconds or a duration such as 10m; using %s",

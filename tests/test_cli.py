@@ -943,6 +943,18 @@ def test_status_without_daemon(sent, capsys):
     assert '"daemon": "not running"' in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("bad", ["", "x", "  "])
+def test_status_explains_the_default_for_a_short_voice(bad, sent, capsys, monkeypatch):
+    set_stored(voice=bad)
+    assert cli.main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert '"voice": "af_heart"' in out and "using af_heart" in out
+    monkeypatch.setenv("KERYX_VOICE", "bf_emma")
+    assert cli.main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert '"voice": "bf_emma"' in out and "using af_heart" not in out
+
+
 def test_status_shows_the_server_the_running_daemon_uses(monkeypatch, capsys):
     from keryx import doctor
 
@@ -1300,6 +1312,24 @@ def test_voice_no_arg_previews_then_waits_for_a_pick(monkeypatch, voice_daemon, 
     assert len(said) == len(stock("af_heart"))
     assert "keryx voice" in capsys.readouterr().out
     assert not any(c["op"] == "set_voice" for c in voice_daemon)
+
+
+@pytest.mark.parametrize("bad", ["", "x"])
+def test_short_voice_falls_back_for_the_catalogue(bad, voice_daemon):
+    set_stored(voice=bad)
+    assert cli.main(["voices", "1"]) == 0
+    assert [c["voice"] for c in voice_daemon if c["op"] == "say"] == ["af_heart"]
+
+
+@pytest.mark.parametrize("bad", ["", "x"])
+def test_short_voice_falls_back_for_the_prompt(bad, monkeypatch, voice_daemon):
+    set_stored(voice=bad)
+    monkeypatch.setattr("sys.stdin", _TTY(""))
+    prompts = []
+    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or "")
+    assert cli.main(["voice"]) == 0
+    assert "Enter keeps heart" in prompts[0]
+    assert json.loads((config_dir() / "config.json").read_text())["voice"] == bad
 
 
 def test_voice_interactive_pick_sets_it(monkeypatch, voice_daemon):
